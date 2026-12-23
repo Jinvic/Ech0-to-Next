@@ -1,0 +1,15 @@
+direction: legacy_to_next
+listen: ":8787"
+data_dir: ./data
+log_level: info
+reconcile_interval: 5m
+webhook_max_skew: 300
+
+legacy:
+  base_url: https://old.example.com
+  token: "${LEGACY_TOKEN}"
+  webhook_secret: "${LEGACY_WEBHOOK_SECRET}"
+
+next:
+  base_url: https://next.example.com
+  token: "${NEXT_TOKEN}"

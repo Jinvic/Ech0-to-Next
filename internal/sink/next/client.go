@@ -1,0 +1,317 @@
+package next
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/textproto"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Jinvic/ech0-to-next/internal/httputil"
+	"github.com/Jinvic/ech0-to-next/internal/model"
+	"github.com/Jinvic/ech0-to-next/internal/sink"
+)
+
+type Client struct {
+	http *httputil.Client
+}
+
+func New(baseURL, token string) *Client {
+	return &Client{http: httputil.New(baseURL, token)}
+}
+
+type flexInt64 int64
+
+func (v *flexInt64) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 || string(b) == "null" {
+		*v = 0
+		return nil
+	}
+	if b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		if s == "" {
+			*v = 0
+			return nil
+		}
+		n, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			return err
+		}
+		*v = flexInt64(n)
+		return nil
+	}
+	var n int64
+	if err := json.Unmarshal(b, &n); err != nil {
+		return err
+	}
+	*v = flexInt64(n)
+	return nil
+}
+
+type echoDTO struct {
+	ID          string          `json:"id,omitempty"`
+	Kind        string          `json:"kind,omitempty"`
+	Content     string          `json:"content,omitempty"`
+	Layout      string          `json:"layout,omitempty"`
+	Visibility  string          `json:"visibility,omitempty"`
+	Tags        []tagRef        `json:"tags,omitempty"`
+	Attachments []attachmentDTO `json:"attachments,omitempty"`
+	Extension   *extensionDTO   `json:"extension,omitempty"`
+	CreateTime  string          `json:"createTime,omitempty"`
+	Version     flexInt64       `json:"version,omitempty"`
+}
+
+type tagRef struct {
+	ID    string `json:"id,omitempty"`
+	Label string `json:"label,omitempty"`
+}
+
+type attachmentDTO struct {
+	Position int     `json:"position"`
+	File     fileRef `json:"file"`
+}
+
+type fileRef struct {
+	ID string `json:"id"`
+}
+
+type extensionDTO struct {
+	Type          string         `json:"type"`
+	SchemaVersion int            `json:"schemaVersion,omitempty"`
+	Payload       map[string]any `json:"payload,omitempty"`
+}
+
+type tagDTO struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+type uploadResponse struct {
+	Files []struct {
+		ID string `json:"id"`
+	} `json:"files"`
+}
+
+func (c *Client) GetEcho(ctx context.Context, id string) (*sink.TargetEcho, error) {
+	dto, err := c.getEchoDTO(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &sink.TargetEcho{ID: dto.ID, Version: int64(dto.Version)}, nil
+}
+
+func (c *Client) getEchoDTO(ctx context.Context, id string) (*echoDTO, error) {
+	resp, err := c.http.Do(ctx, http.MethodGet, "/api/v1/echoes/"+id, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := httputil.ReadLimited(resp.Body, 8<<20)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, sink.ErrNotFound
+	}
+	if resp.StatusCode >= 300 {
+		return nil, httputil.StatusFromResponse(resp, body)
+	}
+	var dto echoDTO
+	if err := json.Unmarshal(body, &dto); err != nil {
+		return nil, fmt.Errorf("decode next echo: %w", err)
+	}
+	if dto.ID == "" {
+		return nil, sink.ErrNotFound
+	}
+	return &dto, nil
+}
+
+func (c *Client) CreateEcho(ctx context.Context, in sink.WriteInput) (*sink.TargetEcho, error) {
+	dto := toDTO(in)
+	if in.Echo.CreatedAt > 0 {
+		dto.CreateTime = time.Unix(in.Echo.CreatedAt, 0).UTC().Format(time.RFC3339)
+	}
+	return c.writeEcho(ctx, http.MethodPost, "/api/v1/echoes", dto)
+}
+
+func (c *Client) UpdateEcho(ctx context.Context, id string, version int64, in sink.WriteInput) (*sink.TargetEcho, error) {
+	dto := toDTO(in)
+	dto.Version = flexInt64(version)
+	return c.writeEcho(ctx, http.MethodPatch, "/api/v1/echoes/"+id, dto)
+}
+
+func (c *Client) writeEcho(ctx context.Context, method, path string, dto echoDTO) (*sink.TargetEcho, error) {
+	raw, err := json.Marshal(dto)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(ctx, method, path, httputil.JSONBody(raw), "application/json")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := httputil.ReadLimited(resp.Body, 8<<20)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, sink.ErrNotFound
+	}
+	if resp.StatusCode >= 300 {
+		return nil, httputil.StatusFromResponse(resp, body)
+	}
+	var out echoDTO
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("decode next write: %w", err)
+	}
+	return &sink.TargetEcho{ID: out.ID, Version: int64(out.Version)}, nil
+}
+
+func (c *Client) DeleteEcho(ctx context.Context, id string) error {
+	resp, err := c.http.Do(ctx, http.MethodDelete, "/api/v1/echoes/"+id, nil, "")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, err := httputil.ReadLimited(resp.Body, 1<<20)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	if resp.StatusCode >= 300 {
+		return httputil.StatusFromResponse(resp, body)
+	}
+	return nil
+}
+
+func (c *Client) EnsureTag(ctx context.Context, label string) (string, error) {
+	raw, err := json.Marshal(tagDTO{Label: label})
+	if err != nil {
+		return "", err
+	}
+	resp, err := c.http.Do(ctx, http.MethodPost, "/api/v1/tags", httputil.JSONBody(raw), "application/json")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	body, err := httputil.ReadLimited(resp.Body, 1<<20)
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode >= 300 {
+		return "", httputil.StatusFromResponse(resp, body)
+	}
+	var tag tagDTO
+	if err := json.Unmarshal(body, &tag); err != nil {
+		return "", fmt.Errorf("decode tag: %w", err)
+	}
+	if tag.ID == "" {
+		return "", fmt.Errorf("tag create returned empty id")
+	}
+	return tag.ID, nil
+}
+
+func (c *Client) UploadFile(ctx context.Context, name, contentType string, data []byte) (string, error) {
+	if name == "" {
+		name = "file"
+	}
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	h := make(textproto.MIMEHeader)
+	h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, escapeQuotes(name)))
+	if contentType != "" {
+		h.Set("Content-Type", contentType)
+	}
+	part, err := w.CreatePart(h)
+	if err != nil {
+		return "", err
+	}
+	if _, err := part.Write(data); err != nil {
+		return "", err
+	}
+	if err := w.Close(); err != nil {
+		return "", err
+	}
+	resp, err := c.http.Do(ctx, http.MethodPost, "/files/upload", &buf, w.FormDataContentType())
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	body, err := httputil.ReadLimited(resp.Body, 2<<20)
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode >= 300 {
+		return "", httputil.StatusFromResponse(resp, body)
+	}
+	var out uploadResponse
+	if err := json.Unmarshal(body, &out); err != nil {
+		return "", fmt.Errorf("decode upload: %w", err)
+	}
+	if len(out.Files) == 0 || out.Files[0].ID == "" {
+		return "", fmt.Errorf("upload returned no file id")
+	}
+	return out.Files[0].ID, nil
+}
+
+func (c *Client) FileExists(ctx context.Context, id string) (bool, error) {
+	resp, err := c.http.Do(ctx, http.MethodGet, "/api/v1/files/"+id, nil, "")
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusNotFound {
+		return false, nil
+	}
+	if resp.StatusCode >= 300 {
+		return false, httputil.StatusFromResponse(resp, nil)
+	}
+	return true, nil
+}
+
+func toDTO(in sink.WriteInput) echoDTO {
+	layout := strings.TrimSpace(in.Echo.Layout)
+	if layout == "" {
+		layout = "waterfall"
+	}
+	dto := echoDTO{
+		Kind:       model.KindEcho,
+		Content:    in.Echo.Content,
+		Layout:     layout,
+		Visibility: in.Echo.Visibility(),
+	}
+	for _, id := range in.TagIDs {
+		dto.Tags = append(dto.Tags, tagRef{ID: id})
+	}
+	for i, fileID := range in.TargetFileIDs {
+		dto.Attachments = append(dto.Attachments, attachmentDTO{
+			Position: i,
+			File:     fileRef{ID: fileID},
+		})
+	}
+	if in.Echo.Extension != nil && in.Echo.Extension.Type != "" {
+		dto.Extension = &extensionDTO{
+			Type:          in.Echo.Extension.Type,
+			SchemaVersion: in.Echo.Extension.SchemaVersion,
+			Payload:       in.Echo.Extension.Payload,
+		}
+	}
+	return dto
+}
+
+func escapeQuotes(s string) string {
+	return strings.ReplaceAll(s, `"`, `\"`)
+}

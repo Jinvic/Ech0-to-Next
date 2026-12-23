@@ -1,0 +1,62 @@
+package next
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/Jinvic/ech0-to-next/internal/model"
+	"github.com/Jinvic/ech0-to-next/internal/sink"
+)
+
+func TestNextClientCreateAndUpload(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/tags", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "tag_abc", "label": "daily"})
+	})
+	mux.HandleFunc("POST /files/upload", func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Errorf("multipart: %v", err)
+		}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"files": []map[string]string{{"id": "file_abc"}}})
+	})
+	mux.HandleFunc("POST /api/v1/echoes", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var dto map[string]any
+		if err := json.Unmarshal(body, &dto); err != nil {
+			t.Errorf("json: %v", err)
+		}
+		if dto["kind"] != "echo" {
+			t.Errorf("kind = %v", dto["kind"])
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "echo_abc", "version": "1"})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	c := New(srv.URL, "token")
+	ctx := context.Background()
+	tagID, err := c.EnsureTag(ctx, "daily")
+	if err != nil || tagID != "tag_abc" {
+		t.Fatalf("tag = %s err=%v", tagID, err)
+	}
+	fileID, err := c.UploadFile(ctx, "a.png", "image/png", []byte("png"))
+	if err != nil || fileID != "file_abc" {
+		t.Fatalf("file = %s err=%v", fileID, err)
+	}
+	created, err := c.CreateEcho(ctx, sink.WriteInput{
+		Echo:          model.Echo{Content: "hi", CreatedAt: 10},
+		TagIDs:        []string{tagID},
+		TargetFileIDs: []string{fileID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.ID != "echo_abc" || created.Version != 1 {
+		t.Fatalf("created = %+v", created)
+	}
+}

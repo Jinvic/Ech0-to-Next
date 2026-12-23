@@ -1,0 +1,78 @@
+package httpapi
+
+import (
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/Jinvic/ech0-to-next/internal/source/legacy"
+	"github.com/Jinvic/ech0-to-next/internal/store"
+)
+
+type Server struct {
+	Store         *store.Store
+	WebhookSecret string
+	MaxSkew       int
+	Log           *slog.Logger
+	Now           func() time.Time
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /readyz", s.handleHealth)
+	mux.HandleFunc("POST /hook/legacy", s.handleLegacyHook)
+	return mux
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ok"))
+}
+
+func (s *Server) handleLegacyHook(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	if err != nil {
+		http.Error(w, "read body", http.StatusBadRequest)
+		return
+	}
+	now := time.Now().UTC()
+	if s.Now != nil {
+		now = s.Now().UTC()
+	}
+	if err := legacy.VerifyWebhook(s.WebhookSecret, s.MaxSkew, r, body, now); err != nil {
+		s.log().Warn("webhook verify failed", "err", err)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	ev, err := legacy.ParseWebhook(r, body)
+	if err != nil {
+		s.log().Warn("webhook parse failed", "err", err)
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if !legacy.IsEchoTopic(ev.Topic) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ignored"))
+		return
+	}
+	kind := store.JobUpsert
+	if ev.Topic == legacy.TopicDeleted {
+		kind = store.JobDelete
+	}
+	if err := s.Store.Enqueue(r.Context(), kind, ev.EchoID); err != nil {
+		s.log().Error("enqueue webhook", "err", err)
+		http.Error(w, "enqueue failed", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ok"))
+}
+
+func (s *Server) log() *slog.Logger {
+	if s.Log != nil {
+		return s.Log
+	}
+	return slog.Default()
+}
