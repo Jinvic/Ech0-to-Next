@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,11 @@ import (
 	"github.com/Jinvic/ech0-to-next/internal/model"
 	"github.com/Jinvic/ech0-to-next/internal/sink"
 )
+
+// echoUpdateMask names every writable Echo field. Next treats an update as a
+// replacement of the listed fields; omitting the mask lets the gateway infer
+// leaf paths such as extension.type, which the service does not apply.
+const echoUpdateMask = "title,content,layout,visibility,attachments,tags,extension"
 
 type Client struct {
 	http *httputil.Client
@@ -148,7 +154,8 @@ func (c *Client) UpdateEcho(ctx context.Context, id string, version int64, in si
 	dto := toDTO(in)
 	dto.Kind = ""
 	dto.Version = flexInt64(version)
-	return c.writeEcho(ctx, http.MethodPatch, "/api/v1/echoes/"+id, dto)
+	path := "/api/v1/echoes/" + id + "?updateMask=" + url.QueryEscape(echoUpdateMask)
+	return c.writeEcho(ctx, http.MethodPatch, path, dto)
 }
 
 func (c *Client) writeEcho(ctx context.Context, method, path string, dto echoDTO) (*sink.TargetEcho, error) {

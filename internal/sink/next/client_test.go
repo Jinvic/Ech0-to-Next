@@ -64,6 +64,9 @@ func TestNextClientCreateAndUpload(t *testing.T) {
 func TestNextClientUpdateOmitsKind(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("PATCH /api/v1/echoes/echo_abc", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("updateMask"); got != echoUpdateMask {
+			t.Errorf("updateMask = %q, want %q", got, echoUpdateMask)
+		}
 		body, _ := io.ReadAll(r.Body)
 		var dto map[string]any
 		if err := json.Unmarshal(body, &dto); err != nil {
@@ -75,13 +78,24 @@ func TestNextClientUpdateOmitsKind(t *testing.T) {
 		if dto["version"] != "2" && dto["version"] != float64(2) {
 			t.Errorf("version = %v", dto["version"])
 		}
+		ext, _ := dto["extension"].(map[string]any)
+		if ext["type"] != "music" {
+			t.Errorf("extension = %v", dto["extension"])
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": "echo_abc", "version": "3"})
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
 	updated, err := New(srv.URL, "token").UpdateEcho(context.Background(), "echo_abc", 2, sink.WriteInput{
-		Echo: model.Echo{Content: "updated"},
+		Echo: model.Echo{
+			Content: "updated",
+			Extension: &model.Extension{
+				Type:          "music",
+				SchemaVersion: 1,
+				Payload:       map[string]any{"url": "https://m.example"},
+			},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
