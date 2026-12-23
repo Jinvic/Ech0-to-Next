@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Jinvic/ech0-to-next/internal/authcheck"
 	"github.com/Jinvic/ech0-to-next/internal/config"
 	"github.com/Jinvic/ech0-to-next/internal/httpapi"
 	"github.com/Jinvic/ech0-to-next/internal/sink/next"
@@ -50,6 +51,16 @@ func main() {
 	sourceClient.SetLogger(log)
 	sinkClient := next.New(cfg.Next.BaseURL, cfg.Next.Token)
 	sinkClient.SetLogger(log)
+	checked, err := authcheck.Verify(ctx, sourceClient, sinkClient)
+	if err != nil {
+		log.Error("token scope check", "err", err)
+		os.Exit(1)
+	}
+	log.Info("token scopes ok",
+		"legacy_user", checked.LegacyUsername,
+		"next_user", checked.NextUsername,
+		"next_audience", checked.NextAudience,
+	)
 	engine := &syncer.Engine{
 		Source:    sourceClient,
 		Sink:      sinkClient,

@@ -126,6 +126,49 @@ type storageMount struct {
 	Ready   bool   `json:"ready"`
 }
 
+type SessionInfo struct {
+	Username string
+	Audience string
+	Scopes   []string
+}
+
+type sessionEnvelope struct {
+	Session struct {
+		Scopes   []string `json:"scopes"`
+		Audience string   `json:"audience"`
+		User     struct {
+			Username string `json:"username"`
+		} `json:"user"`
+	} `json:"session"`
+}
+
+func (c *Client) Session(ctx context.Context) (*SessionInfo, error) {
+	resp, err := c.http.Do(ctx, http.MethodGet, "/api/v1/auth/session", nil, "")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := httputil.ReadLimited(resp.Body, 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, fmt.Errorf("next token is invalid")
+	}
+	if resp.StatusCode >= 300 {
+		return nil, httputil.StatusFromResponse(resp, body)
+	}
+	var env sessionEnvelope
+	if err := json.Unmarshal(body, &env); err != nil {
+		return nil, fmt.Errorf("decode next session: %w", err)
+	}
+	return &SessionInfo{
+		Username: env.Session.User.Username,
+		Audience: env.Session.Audience,
+		Scopes:   env.Session.Scopes,
+	}, nil
+}
+
 func (c *Client) GetEcho(ctx context.Context, id string) (*sink.TargetEcho, error) {
 	dto, err := c.getEchoDTO(ctx, id)
 	if err != nil {

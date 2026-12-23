@@ -2,6 +2,7 @@ package legacy
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Jinvic/ech0-to-next/internal/httputil"
 	"github.com/Jinvic/ech0-to-next/internal/model"
@@ -31,6 +33,74 @@ type resultEnvelope[T any] struct {
 	Code    int    `json:"code"`
 	Message string `json:"msg"`
 	Data    T      `json:"data"`
+}
+
+type TokenInfo struct {
+	Username string
+	Scopes   []string
+}
+
+type accessClaims struct {
+	Username string   `json:"username"`
+	Type     string   `json:"typ"`
+	Scopes   []string `json:"scope"`
+	Expires  int64    `json:"exp"`
+}
+
+func (c *Client) InspectToken() (*TokenInfo, error) {
+	claims, err := decodeAccessToken(c.http.Token)
+	if err != nil {
+		return nil, err
+	}
+	if claims.Type != "access" {
+		return nil, fmt.Errorf("legacy token typ is %q, want access", claims.Type)
+	}
+	if claims.Expires > 0 && time.Now().UTC().Unix() >= claims.Expires {
+		return nil, fmt.Errorf("legacy token is expired")
+	}
+	return &TokenInfo{Username: claims.Username, Scopes: claims.Scopes}, nil
+}
+
+func (c *Client) ProbeAuth(ctx context.Context) error {
+	resp, err := c.http.Do(ctx, http.MethodGet, "/api/files?page=1&pageSize=1", nil, "")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, err := httputil.ReadLimited(resp.Body, 1<<20)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return httputil.StatusFromResponse(resp, body)
+	}
+	if resp.StatusCode >= 300 {
+		return httputil.StatusFromResponse(resp, body)
+	}
+	return nil
+}
+
+func decodeAccessToken(token string) (*accessClaims, error) {
+	parts := strings.Split(strings.TrimSpace(token), ".")
+	if len(parts) != 3 {
+		return nil, fmt.Errorf("legacy token is not a JWT")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		padded := parts[1]
+		if m := len(padded) % 4; m != 0 {
+			padded += strings.Repeat("=", 4-m)
+		}
+		raw, err = base64.URLEncoding.DecodeString(padded)
+		if err != nil {
+			return nil, fmt.Errorf("legacy token payload: %w", err)
+		}
+	}
+	var claims accessClaims
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		return nil, fmt.Errorf("legacy token payload: %w", err)
+	}
+	return &claims, nil
 }
 
 func (c *Client) GetEcho(ctx context.Context, id string) (*model.Echo, error) {

@@ -30,6 +30,8 @@ go run ./cmd/ech0-to-next -config config.yaml
 
 新实例：`echo:read`、`echo:write`、`file:read`、`file:write`
 
+启动时会校验上述权限。token 无效、过期或缺少任一必需权限时，服务会拒绝启动。
+
 ## 端点
 
 - `POST /hook/legacy`：旧实例 webhook

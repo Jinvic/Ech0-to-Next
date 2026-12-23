@@ -2,10 +2,12 @@ package legacy
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/Jinvic/ech0-to-next/internal/model"
 	"github.com/Jinvic/ech0-to-next/internal/source"
@@ -70,4 +72,61 @@ func TestLegacyGetAndDownload(t *testing.T) {
 	if name != "a.png" || ct != "image/png" || string(data) != "png-bytes" {
 		t.Fatalf("download %s %s %s", name, ct, data)
 	}
+}
+
+func TestLegacyInspectToken(t *testing.T) {
+	token := testJWT(t, map[string]any{
+		"username": "Jinvic",
+		"typ":      "access",
+		"scope":    []string{"echo:read", "echo:private", "file:read"},
+		"exp":      time.Now().Add(time.Hour).Unix(),
+	})
+	got, err := New("http://example.invalid", token).InspectToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Username != "Jinvic" || len(got.Scopes) != 3 {
+		t.Fatalf("token = %+v", got)
+	}
+
+	expired := testJWT(t, map[string]any{
+		"typ":   "access",
+		"scope": []string{"echo:read", "echo:private", "file:read"},
+		"exp":   time.Now().Add(-time.Hour).Unix(),
+	})
+	if _, err := New("http://example.invalid", expired).InspectToken(); err == nil {
+		t.Fatal("expected expired token")
+	}
+	if _, err := New("http://example.invalid", "not-a-jwt").InspectToken(); err == nil {
+		t.Fatal("expected non-jwt token")
+	}
+}
+
+func TestLegacyProbeAuth(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/files", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer good" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 1, "data": map[string]any{}})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	if err := New(srv.URL, "good").ProbeAuth(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(srv.URL, "bad").ProbeAuth(context.Background()); err == nil {
+		t.Fatal("expected probe failure")
+	}
+}
+
+func testJWT(t *testing.T, claims map[string]any) string {
+	t.Helper()
+	raw, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "hdr." + base64.RawURLEncoding.EncodeToString(raw) + ".sig"
 }

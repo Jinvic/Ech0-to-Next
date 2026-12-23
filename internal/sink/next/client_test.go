@@ -73,6 +73,37 @@ func TestNextClientCreateAndUpload(t *testing.T) {
 	}
 }
 
+func TestNextClientSession(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/auth/session", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"session": map[string]any{
+				"scopes":   []string{"echo:read", "echo:write", "file:read", "file:write"},
+				"audience": "api",
+				"user":     map[string]string{"username": "neo"},
+			},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	got, err := New(srv.URL, "token").Session(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Username != "neo" || got.Audience != "api" || len(got.Scopes) != 4 {
+		t.Fatalf("session = %+v", got)
+	}
+
+	if _, err := New(srv.URL, "bad").Session(context.Background()); err == nil {
+		t.Fatal("expected invalid token")
+	}
+}
+
 func TestPickUploadStorage(t *testing.T) {
 	got := pickUploadStorage(storageListResponse{
 		Default: "missing",
