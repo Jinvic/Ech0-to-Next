@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -16,14 +15,13 @@ const (
 )
 
 type Config struct {
-	Direction         string        `yaml:"direction"`
-	Listen            string        `yaml:"listen"`
-	DataDir           string        `yaml:"data_dir"`
-	LogLevel          string        `yaml:"log_level"`
-	ReconcileInterval time.Duration `yaml:"reconcile_interval"`
-	WebhookMaxSkew    int           `yaml:"webhook_max_skew"`
-	Legacy            Endpoint      `yaml:"legacy"`
-	Next              Endpoint      `yaml:"next"`
+	Direction      string   `yaml:"direction"`
+	Listen         string   `yaml:"listen"`
+	DataDir        string   `yaml:"data_dir"`
+	LogLevel       string   `yaml:"log_level"`
+	WebhookMaxSkew int      `yaml:"webhook_max_skew"`
+	Legacy         Endpoint `yaml:"legacy"`
+	Next           Endpoint `yaml:"next"`
 }
 
 type Endpoint struct {
@@ -63,9 +61,6 @@ func (c *Config) applyDefaults() {
 	}
 	if c.LogLevel == "" {
 		c.LogLevel = "info"
-	}
-	if c.ReconcileInterval <= 0 {
-		c.ReconcileInterval = 5 * time.Minute
 	}
 	if c.WebhookMaxSkew == 0 {
 		c.WebhookMaxSkew = 300

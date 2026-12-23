@@ -53,7 +53,6 @@ func main() {
 		Log:       log,
 	}
 	worker := &syncer.Worker{Engine: engine, Store: st, Log: log}
-	recon := &syncer.Reconciler{Engine: engine, Store: st, Interval: cfg.ReconcileInterval, Log: log}
 
 	api := &httpapi.Server{
 		Store:         st,
@@ -64,7 +63,6 @@ func main() {
 	srv := &http.Server{Addr: cfg.Listen, Handler: api.Handler()}
 
 	go worker.Run(ctx)
-	go recon.Run(ctx)
 	go func() {
 		log.Info("listening", "addr", cfg.Listen, "direction", cfg.Direction, "started_at", started)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {

@@ -28,20 +28,6 @@ type resultEnvelope[T any] struct {
 	Data    T      `json:"data"`
 }
 
-type queryRequest struct {
-	PageSize  int     `json:"pageSize"`
-	SortBy    string  `json:"sortBy"`
-	SortOrder string  `json:"sortOrder"`
-	DateFrom  int64   `json:"dateFrom,omitempty"`
-	DateTo    int64   `json:"dateTo,omitempty"`
-	Cursor    *string `json:"cursor,omitempty"`
-}
-
-type queryResult struct {
-	Items      []legacyEcho `json:"items"`
-	NextCursor string       `json:"nextCursor"`
-}
-
 func (c *Client) GetEcho(ctx context.Context, id string) (*model.Echo, error) {
 	resp, err := c.http.Do(ctx, http.MethodGet, "/api/echo/"+id, nil, "")
 	if err != nil {
@@ -73,62 +59,6 @@ func (c *Client) GetEcho(ctx context.Context, id string) (*model.Echo, error) {
 	}
 	echo := mapEcho(env.Data)
 	return &echo, nil
-}
-
-func (c *Client) ListCreatedSince(ctx context.Context, createdAt int64) ([]model.Echo, error) {
-	return c.list(ctx, createdAt, 0)
-}
-
-func (c *Client) ListCreatedBefore(ctx context.Context, createdAt int64) ([]model.Echo, error) {
-	if createdAt <= 0 {
-		return nil, nil
-	}
-	return c.list(ctx, 0, createdAt-1)
-}
-
-func (c *Client) list(ctx context.Context, dateFrom, dateTo int64) ([]model.Echo, error) {
-	cursor := ""
-	var out []model.Echo
-	for {
-		reqBody := queryRequest{
-			PageSize:  100,
-			SortBy:    "created_at",
-			SortOrder: "asc",
-			DateFrom:  dateFrom,
-			DateTo:    dateTo,
-			Cursor:    &cursor,
-		}
-		raw, err := json.Marshal(reqBody)
-		if err != nil {
-			return nil, err
-		}
-		resp, err := c.http.Do(ctx, http.MethodPost, "/api/echo/query", httputil.JSONBody(raw), "application/json")
-		if err != nil {
-			return nil, err
-		}
-		body, err := httputil.ReadLimited(resp.Body, 16<<20)
-		_ = resp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-		if resp.StatusCode >= 300 {
-			return nil, httputil.StatusFromResponse(resp, body)
-		}
-		var env resultEnvelope[queryResult]
-		if err := json.Unmarshal(body, &env); err != nil {
-			return nil, fmt.Errorf("decode query: %w", err)
-		}
-		if env.Code != 1 {
-			return nil, fmt.Errorf("legacy query: %s", env.Message)
-		}
-		for _, item := range env.Data.Items {
-			out = append(out, mapEcho(item))
-		}
-		if env.Data.NextCursor == "" {
-			return out, nil
-		}
-		cursor = env.Data.NextCursor
-	}
 }
 
 func (c *Client) DownloadFile(ctx context.Context, att model.Attachment) (string, string, []byte, error) {

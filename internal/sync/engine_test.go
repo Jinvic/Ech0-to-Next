@@ -27,26 +27,6 @@ func (f *fakeSource) GetEcho(_ context.Context, id string) (*model.Echo, error) 
 	return &cp, nil
 }
 
-func (f *fakeSource) ListCreatedSince(_ context.Context, createdAt int64) ([]model.Echo, error) {
-	var out []model.Echo
-	for _, echo := range f.echoes {
-		if echo.CreatedAt >= createdAt {
-			out = append(out, echo)
-		}
-	}
-	return out, nil
-}
-
-func (f *fakeSource) ListCreatedBefore(_ context.Context, createdAt int64) ([]model.Echo, error) {
-	var out []model.Echo
-	for _, echo := range f.echoes {
-		if echo.CreatedAt < createdAt {
-			out = append(out, echo)
-		}
-	}
-	return out, nil
-}
-
 func (f *fakeSource) DownloadFile(_ context.Context, att model.Attachment) (string, string, []byte, error) {
 	data, ok := f.files[att.SourceFileID]
 	if !ok {
