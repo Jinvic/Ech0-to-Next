@@ -17,9 +17,21 @@ func TestNextClientCreateAndUpload(t *testing.T) {
 	mux.HandleFunc("POST /api/v1/tags", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": "tag_abc", "label": "daily"})
 	})
+	mux.HandleFunc("GET /files/storages", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"default": "s3-main",
+			"storages": []map[string]any{
+				{"id": "local", "type": "local", "enabled": true, "ready": true},
+				{"id": "s3-main", "type": "s3", "enabled": true, "ready": true},
+			},
+		})
+	})
 	mux.HandleFunc("POST /files/upload", func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseMultipartForm(1 << 20); err != nil {
 			t.Errorf("multipart: %v", err)
+		}
+		if got := r.FormValue("storage"); got != "s3-main" {
+			t.Errorf("storage = %q, want s3-main", got)
 		}
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{"files": []map[string]string{{"id": "file_abc"}}})
@@ -58,6 +70,20 @@ func TestNextClientCreateAndUpload(t *testing.T) {
 	}
 	if created.ID != "echo_abc" || created.Version != 1 {
 		t.Fatalf("created = %+v", created)
+	}
+}
+
+func TestPickUploadStorage(t *testing.T) {
+	got := pickUploadStorage(storageListResponse{
+		Default: "missing",
+		Storages: []storageMount{
+			{ID: "cold", Type: "s3", Enabled: true, Ready: false},
+			{ID: "disk", Type: "local", Enabled: true, Ready: true},
+			{ID: "s3-main", Type: "s3", Enabled: true, Ready: true},
+		},
+	})
+	if got != "disk" {
+		t.Fatalf("storage = %q, want disk", got)
 	}
 }
 

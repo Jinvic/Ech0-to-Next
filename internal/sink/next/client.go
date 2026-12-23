@@ -26,7 +26,8 @@ import (
 const echoUpdateMask = "title,content,layout,visibility,attachments,tags,extension"
 
 type Client struct {
-	http *httputil.Client
+	http      *httputil.Client
+	storageID string
 }
 
 func New(baseURL, token string) *Client {
@@ -111,6 +112,18 @@ type uploadResponse struct {
 	Files []struct {
 		ID string `json:"id"`
 	} `json:"files"`
+}
+
+type storageListResponse struct {
+	Storages []storageMount `json:"storages"`
+	Default  string         `json:"default"`
+}
+
+type storageMount struct {
+	ID      string `json:"id"`
+	Type    string `json:"type"`
+	Enabled bool   `json:"enabled"`
+	Ready   bool   `json:"ready"`
 }
 
 func (c *Client) GetEcho(ctx context.Context, id string) (*sink.TargetEcho, error) {
@@ -240,8 +253,15 @@ func (c *Client) UploadFile(ctx context.Context, name, contentType string, data 
 	if name == "" {
 		name = "file"
 	}
+	storageID, err := c.uploadStorageID(ctx)
+	if err != nil {
+		return "", err
+	}
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
+	if err := w.WriteField("storage", storageID); err != nil {
+		return "", err
+	}
 	h := make(textproto.MIMEHeader)
 	h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, escapeQuotes(name)))
 	if contentType != "" {
@@ -277,6 +297,60 @@ func (c *Client) UploadFile(ctx context.Context, name, contentType string, data 
 		return "", fmt.Errorf("upload returned no file id")
 	}
 	return out.Files[0].ID, nil
+}
+
+func (c *Client) uploadStorageID(ctx context.Context) (string, error) {
+	if c.storageID != "" {
+		return c.storageID, nil
+	}
+	resp, err := c.http.Do(ctx, http.MethodGet, "/files/storages", nil, "")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	body, err := httputil.ReadLimited(resp.Body, 1<<20)
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode >= 300 {
+		return "", httputil.StatusFromResponse(resp, body)
+	}
+	var list storageListResponse
+	if err := json.Unmarshal(body, &list); err != nil {
+		return "", fmt.Errorf("decode storages: %w", err)
+	}
+	id := pickUploadStorage(list)
+	if id == "" {
+		return "", fmt.Errorf("next has no writable storage")
+	}
+	c.storageID = id
+	return id, nil
+}
+
+func pickUploadStorage(list storageListResponse) string {
+	usable := make([]storageMount, 0, len(list.Storages))
+	for _, item := range list.Storages {
+		if strings.TrimSpace(item.ID) == "" || !item.Enabled || !item.Ready {
+			continue
+		}
+		usable = append(usable, item)
+	}
+	if preferred := strings.TrimSpace(list.Default); preferred != "" {
+		for _, item := range usable {
+			if item.ID == preferred {
+				return item.ID
+			}
+		}
+	}
+	for _, item := range usable {
+		if item.Type == "local" || item.ID == "local" {
+			return item.ID
+		}
+	}
+	if len(usable) > 0 {
+		return usable[0].ID
+	}
+	return ""
 }
 
 func (c *Client) FileExists(ctx context.Context, id string) (bool, error) {
