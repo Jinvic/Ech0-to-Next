@@ -5,13 +5,20 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Jinvic/ech0-to-next/internal/config"
 	"github.com/Jinvic/ech0-to-next/internal/sink/next"
 	"github.com/Jinvic/ech0-to-next/internal/source/legacy"
 )
 
 var (
-	LegacyScopes = []string{"echo:read", "echo:private", "file:read"}
-	NextScopes   = []string{"echo:read", "echo:write", "file:read", "file:write"}
+	LegacyReadScopes  = []string{"echo:read", "echo:private", "file:read"}
+	LegacyWriteScopes = []string{"echo:read", "echo:private", "echo:write", "echo:delete", "file:read", "file:write"}
+	NextWriteScopes   = []string{"echo:read", "echo:write", "file:read", "file:write"}
+	NextReadScopes    = []string{"echo:read", "file:read"}
+
+	// Kept for existing tests that still refer to the forward scope sets.
+	LegacyScopes = LegacyReadScopes
+	NextScopes   = NextWriteScopes
 )
 
 type Result struct {
@@ -20,12 +27,14 @@ type Result struct {
 	NextAudience   string
 }
 
-func Verify(ctx context.Context, source *legacy.Client, sink *next.Client) (*Result, error) {
+func Verify(ctx context.Context, direction string, source *legacy.Client, sink *next.Client) (*Result, error) {
+	legacyNeed, nextNeed := scopesFor(direction)
+
 	session, err := sink.Session(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if missing := Missing(session.Scopes, NextScopes); len(missing) > 0 {
+	if missing := Missing(session.Scopes, nextNeed); len(missing) > 0 {
 		return nil, fmt.Errorf("next token missing scopes: %s", strings.Join(missing, ", "))
 	}
 
@@ -33,7 +42,7 @@ func Verify(ctx context.Context, source *legacy.Client, sink *next.Client) (*Res
 	if err != nil {
 		return nil, err
 	}
-	if missing := Missing(token.Scopes, LegacyScopes); len(missing) > 0 {
+	if missing := Missing(token.Scopes, legacyNeed); len(missing) > 0 {
 		return nil, fmt.Errorf("legacy token missing scopes: %s", strings.Join(missing, ", "))
 	}
 	if err := source.ProbeAuth(ctx); err != nil {
@@ -44,6 +53,13 @@ func Verify(ctx context.Context, source *legacy.Client, sink *next.Client) (*Res
 		NextUsername:   session.Username,
 		NextAudience:   session.Audience,
 	}, nil
+}
+
+func scopesFor(direction string) (legacyNeed, nextNeed []string) {
+	if direction == config.DirectionNextToLegacy {
+		return LegacyWriteScopes, NextReadScopes
+	}
+	return LegacyReadScopes, NextWriteScopes
 }
 
 func Missing(have, need []string) []string {

@@ -1,10 +1,14 @@
 # Ech0 to Ech0-Next
 
-旧 Ech0 实例到 Ech0-Next 的单向增量同步服务。
+旧 Ech0 与 Ech0-Next 之间的单向增量同步服务，用作新旧版本切换期间的过渡。同一时刻只写一侧：前期旧站主写并同步到 Next，后期 Next 主写并同步回旧站。
 
-它接收旧实例的 Echo webhook，把新增、修改、删除同步到新实例。私密帖与公开帖同等处理；源站删除后目标站跟删。历史内容请先在新实例自行导入 Capsule，本服务只处理增量，并能识别 Capsule 导入产生的稳定 ID。
+它接收当前源站的 Echo webhook，把新增、修改、删除同步到目标站。私密帖与公开帖同等处理；源站删除后目标站跟删。历史内容请先自行导入；本服务只处理增量。正向能识别 Capsule 导入产生的稳定 ID。
 
 当前只靠 webhook 驱动同步。服务停机、投递失败或漏事件时，不会自动补回；后续如果同一条帖再次产生 webhook，仍会按源站当前内容对齐。轻量补洞见 [TODO.md](TODO.md)。
+
+同一对实例不要同时运行两个不同方向的进程。默认不存在反向实例。
+
+本版本重建了 `sync.db` 表结构，不兼容 0.1 数据库。升级时请使用新的 `data_dir`，或删除旧的 `sync.db` 后重新建立映射。
 
 ## 运行
 
@@ -14,32 +18,50 @@ cp config.example.yaml config.yaml
 export LEGACY_TOKEN=...
 export LEGACY_WEBHOOK_SECRET=...
 export NEXT_TOKEN=...
+export NEXT_WEBHOOK_SECRET=...
 
 go run ./cmd/ech0-to-next -config config.yaml
 ```
 
 排查问题时把 `log_level` 设为 `debug`。此时会打印收到的完整 webhook 请求，以及发往旧站 / 新站的 API 请求。`Authorization` 等凭据会打码；文件上传的二进制体会只记录大小。
 
-在旧实例把 webhook URL 配成 `http(s)://<sync-host>:8787/hook/legacy`，secret 与 `legacy.webhook_secret` 一致。
+`legacy_to_next` 时，把旧实例 webhook URL 配成 `http(s)://<sync-host>:8787/hook/legacy`，secret 与 `legacy.webhook_secret` 一致。
 
-同机部署时，旧 Ech0 默认拒绝内网 webhook URL，需要设置 `ECH0_EGRESS_ALLOW_PRIVATE=true`，或把同步服务放到旧站能访问的地址。
+`next_to_legacy` 时，把 Next webhook URL 配成 `http(s)://<sync-host>:8787/hook/next`，secret 与 `next.webhook_secret` 一致。Next secret 形如 `whsec_...`。
+
+同机部署时，源站默认拒绝内网 webhook URL。旧站需要 `ECH0_EGRESS_ALLOW_PRIVATE=true`，Next 同样受出口限制；也可以把同步服务放到源站能访问的地址。
 
 ## Token 权限
 
-旧实例：`echo:read`、`echo:private`、`file:read`
+`legacy_to_next`：
 
-新实例：`echo:read`、`echo:write`、`file:read`、`file:write`
+- 旧实例：`echo:read`、`echo:private`、`file:read`
+- 新实例：`echo:read`、`echo:write`、`file:read`、`file:write`
 
-启动时会校验上述权限。token 无效、过期或缺少任一必需权限时，服务会拒绝启动。
+`next_to_legacy`：
+
+- 新实例：`echo:read`、`file:read`
+- 旧实例：`echo:read`、`echo:private`、`echo:write`、`echo:delete`、`file:read`、`file:write`
+
+启动时会校验上述权限。token 无效、过期或缺少任一必需权限时，服务会拒绝启动。反向读取 Next 私密帖时，token 需要能读到主写用户自己的私密帖。
+
+## 切换方向
+
+1. 停止当前同步进程。
+2. 修改 `direction`，并按新方向补齐 token 权限和 webhook。
+3. 使用同一份 `data_dir` 重新启动。
+
+两个方向各自记录自己的增量起点。已建立的映射会保留，因此前期同步过的帖在切换后仍会跟随修改和删除。切换后只在新的主写端发帖和改帖。
 
 ## 端点
 
-- `POST /hook/legacy`：旧实例 webhook
+- `POST /hook/legacy`：旧实例 webhook，仅 `legacy_to_next` 启用
+- `POST /hook/next`：Next webhook，仅 `next_to_legacy` 启用
 - `GET /healthz` / `GET /readyz`：存活与就绪
 
 ## 方向
 
-当前只实现 `direction: legacy_to_next`。`next_to_legacy` 已预留，启动时会拒绝。
+支持 `direction: legacy_to_next` 与 `direction: next_to_legacy`。
 
 ## 测试
 

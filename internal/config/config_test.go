@@ -41,13 +41,17 @@ next:
 	}
 }
 
-func TestValidateRejectsReservedDirection(t *testing.T) {
+func TestValidateNextToLegacyRequiresNextSecret(t *testing.T) {
 	cfg := Config{
 		Direction: DirectionNextToLegacy,
-		Legacy:    Endpoint{BaseURL: "https://old.example.com", Token: "a", WebhookSecret: "s"},
+		Legacy:    Endpoint{BaseURL: "https://old.example.com", Token: "a"},
 		Next:      Endpoint{BaseURL: "https://next.example.com", Token: "b"},
 	}
 	if err := cfg.Validate(); err == nil {
-		t.Fatal("expected reserved direction to fail")
+		t.Fatal("expected missing next webhook secret to fail")
+	}
+	cfg.Next.WebhookSecret = "whsec_abc"
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }

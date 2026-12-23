@@ -71,9 +71,7 @@ func (c *Config) applyDefaults() {
 
 func (c *Config) Validate() error {
 	switch c.Direction {
-	case DirectionLegacyToNext:
-	case DirectionNextToLegacy:
-		return fmt.Errorf("direction %q is reserved but not implemented", c.Direction)
+	case DirectionLegacyToNext, DirectionNextToLegacy:
 	default:
 		return fmt.Errorf("invalid direction %q", c.Direction)
 	}
@@ -83,7 +81,7 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(c.Legacy.Token) == "" {
 		return fmt.Errorf("legacy.token is required")
 	}
-	if strings.TrimSpace(c.Legacy.WebhookSecret) == "" {
+	if c.Direction == DirectionLegacyToNext && strings.TrimSpace(c.Legacy.WebhookSecret) == "" {
 		return fmt.Errorf("legacy.webhook_secret is required")
 	}
 	if err := validateURL("next.base_url", c.Next.BaseURL); err != nil {
@@ -91,6 +89,9 @@ func (c *Config) Validate() error {
 	}
 	if strings.TrimSpace(c.Next.Token) == "" {
 		return fmt.Errorf("next.token is required")
+	}
+	if c.Direction == DirectionNextToLegacy && strings.TrimSpace(c.Next.WebhookSecret) == "" {
+		return fmt.Errorf("next.webhook_secret is required")
 	}
 	return nil
 }

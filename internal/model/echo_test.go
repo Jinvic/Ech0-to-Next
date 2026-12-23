@@ -55,6 +55,26 @@ func TestCapsuleIDDeterministic(t *testing.T) {
 	}
 }
 
+func TestCanonicalNextIDs(t *testing.T) {
+	raw := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	if got := CanonicalNextEchoID(raw); got != "echo_"+raw {
+		t.Fatalf("echo id = %s", got)
+	}
+	if got := CanonicalNextFileID("file_" + raw); got != "file_"+raw {
+		t.Fatalf("file id = %s", got)
+	}
+	aliases := NextEchoIDAliases("echo_" + raw)
+	foundRaw := false
+	for _, alias := range aliases {
+		if alias == raw {
+			foundRaw = true
+		}
+	}
+	if !foundRaw {
+		t.Fatalf("aliases = %v", aliases)
+	}
+}
+
 func TestVisibility(t *testing.T) {
 	if (Echo{Private: true}).Visibility() != VisibilityPrivate {
 		t.Fatal("private echo")

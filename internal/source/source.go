@@ -7,7 +7,10 @@ import (
 	"github.com/Jinvic/ech0-to-next/internal/model"
 )
 
-var ErrNotFound = errors.New("echo not found")
+var (
+	ErrNotFound = errors.New("echo not found")
+	ErrSkip     = errors.New("skip echo")
+)
 
 // Source reads Echo snapshots from the origin instance.
 type Source interface {

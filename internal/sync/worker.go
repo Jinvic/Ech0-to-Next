@@ -46,9 +46,9 @@ func (w *Worker) drain(ctx context.Context) {
 		if job == nil {
 			return
 		}
-		err = w.Engine.Handle(ctx, job.Kind, job.SourceEchoID)
+		err = w.Engine.Handle(ctx, job.Kind, job.OriginEchoID)
 		if err != nil {
-			w.log().Error("job failed", "job_id", job.ID, "kind", job.Kind, "source_echo_id", job.SourceEchoID, "err", err)
+			w.log().Error("job failed", "job_id", job.ID, "kind", job.Kind, "origin_echo_id", job.OriginEchoID, "err", err)
 			_ = w.Store.FinishJob(ctx, job.ID, store.JobFailed, err.Error())
 			continue
 		}

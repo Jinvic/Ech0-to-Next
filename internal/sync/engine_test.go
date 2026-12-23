@@ -66,19 +66,41 @@ func (f *fakeSink) maybeRate() error {
 	return nil
 }
 
+func sameEchoID(a, b string) bool {
+	if a == b {
+		return true
+	}
+	for _, alias := range model.NextEchoIDAliases(a) {
+		if alias == b {
+			return true
+		}
+	}
+	for _, alias := range model.NextEchoIDAliases(b) {
+		if alias == a {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeSink) lookupEcho(id string) (sink.TargetEcho, bool) {
+	if echo, ok := f.echoes[id]; ok {
+		return echo, true
+	}
+	for key, item := range f.echoes {
+		if sameEchoID(key, id) || sameEchoID(item.ID, id) {
+			return item, true
+		}
+	}
+	return sink.TargetEcho{}, false
+}
+
 func (f *fakeSink) GetEcho(_ context.Context, id string) (*sink.TargetEcho, error) {
 	if err := f.maybeRate(); err != nil {
 		return nil, err
 	}
-	echo, ok := f.echoes[id]
+	echo, ok := f.lookupEcho(id)
 	if !ok {
-		// Capsule probe uses raw UUID; stored IDs may be wire IDs.
-		for _, item := range f.echoes {
-			if item.ID == id {
-				cp := item
-				return &cp, nil
-			}
-		}
 		return nil, sink.ErrNotFound
 	}
 	cp := echo
@@ -106,7 +128,7 @@ func (f *fakeSink) UpdateEcho(_ context.Context, id string, version int64, in si
 		f.failUpdate--
 		return nil, &httputil.StatusError{Status: 409, Body: "conflict"}
 	}
-	echo, ok := f.echoes[id]
+	echo, ok := f.lookupEcho(id)
 	if !ok {
 		return nil, sink.ErrNotFound
 	}
@@ -114,8 +136,8 @@ func (f *fakeSink) UpdateEcho(_ context.Context, id string, version int64, in si
 		return nil, &httputil.StatusError{Status: 409, Body: "stale"}
 	}
 	echo.Version++
-	f.echoes[id] = echo
-	f.contents[id] = in
+	f.echoes[echo.ID] = echo
+	f.contents[echo.ID] = in
 	f.updates++
 	return &echo, nil
 }
@@ -124,8 +146,10 @@ func (f *fakeSink) DeleteEcho(_ context.Context, id string) error {
 	if err := f.maybeRate(); err != nil {
 		return err
 	}
-	delete(f.echoes, id)
-	delete(f.contents, id)
+	if echo, ok := f.lookupEcho(id); ok {
+		delete(f.echoes, echo.ID)
+		delete(f.contents, echo.ID)
+	}
 	f.deletes++
 	return nil
 }
@@ -157,7 +181,25 @@ func (f *fakeSink) FileExists(_ context.Context, id string) (bool, error) {
 	if err := f.maybeRate(); err != nil {
 		return false, err
 	}
-	return f.files[id], nil
+	if f.files[id] {
+		return true, nil
+	}
+	for key, ok := range f.files {
+		if !ok {
+			continue
+		}
+		for _, alias := range model.NextFileIDAliases(id) {
+			if alias == key {
+				return true, nil
+			}
+		}
+		for _, alias := range model.NextFileIDAliases(key) {
+			if alias == id {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func newEngine(t *testing.T, src *fakeSource, dst *fakeSink, started time.Time) (*Engine, *store.Store) {
@@ -167,7 +209,17 @@ func newEngine(t *testing.T, src *fakeSource, dst *fakeSink, started time.Time) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return &Engine{Source: src, Sink: dst, Store: st, StartedAt: started}, st
+	if _, err := st.EnsureStarted(context.Background(), store.DirectionLegacyToNext, started); err != nil {
+		t.Fatal(err)
+	}
+	return &Engine{
+		Source:       src,
+		Sink:         dst,
+		Store:        st,
+		StartedAt:    started,
+		Direction:    store.DirectionLegacyToNext,
+		ProbeCapsule: true,
+	}, st
 }
 
 func TestUpsertCreatesAndIsIdempotent(t *testing.T) {
@@ -194,7 +246,7 @@ func TestUpsertCreatesAndIsIdempotent(t *testing.T) {
 	if dst.creates != 1 || dst.updates != 0 {
 		t.Fatalf("idempotent upsert created=%d updated=%d", dst.creates, dst.updates)
 	}
-	mapping, err := st.GetEchoMap(ctx, "src-1")
+	mapping, err := st.GetEchoMapByLegacy(ctx, "src-1")
 	if err != nil || mapping == nil {
 		t.Fatalf("mapping = %+v err=%v", mapping, err)
 	}
@@ -239,7 +291,7 @@ func TestDeleteFollowsSource(t *testing.T) {
 	if dst.deletes != 1 {
 		t.Fatalf("deletes = %d", dst.deletes)
 	}
-	mapping, err := st.GetEchoMap(ctx, "src-1")
+	mapping, err := st.GetEchoMapByLegacy(ctx, "src-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,8 +331,8 @@ func TestCapsuleHitUpdatesImportedEcho(t *testing.T) {
 	if dst.creates != 0 || dst.updates != 1 {
 		t.Fatalf("creates=%d updates=%d", dst.creates, dst.updates)
 	}
-	mapping, err := st.GetEchoMap(ctx, "old-1")
-	if err != nil || mapping == nil || mapping.TargetEchoID != capsuleID {
+	mapping, err := st.GetEchoMapByLegacy(ctx, "old-1")
+	if err != nil || mapping == nil || mapping.NextEchoID != model.CanonicalNextEchoID(capsuleID) {
 		t.Fatalf("mapping = %+v err=%v", mapping, err)
 	}
 }
@@ -323,6 +375,88 @@ func TestUploadsAttachments(t *testing.T) {
 	}
 	if dst.nextFile != 1 {
 		t.Fatalf("uploads = %d", dst.nextFile)
+	}
+}
+
+func TestReverseUsesExistingMapping(t *testing.T) {
+	started := time.Unix(100, 0).UTC()
+	src := &fakeSource{
+		echoes: map[string]model.Echo{
+			"echo_abc": {ID: "echo_abc", Content: "from-next", CreatedAt: 200},
+		},
+	}
+	dst := newFakeSink()
+	dst.echoes["legacy-1"] = sink.TargetEcho{ID: "legacy-1", Version: 0}
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	if _, err := st.EnsureStarted(ctx, store.DirectionNextToLegacy, started); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutEchoMap(ctx, store.EchoMap{
+		LegacyEchoID: "legacy-1", NextEchoID: "echo_abc", ContentHash: "old", LegacyCreatedAt: 200, NextCreatedAt: 200,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	engine := &Engine{
+		Source:       src,
+		Sink:         dst,
+		Store:        st,
+		StartedAt:    started,
+		Direction:    store.DirectionNextToLegacy,
+		ProbeCapsule: false,
+	}
+	if err := engine.Upsert(ctx, "echo_abc"); err != nil {
+		t.Fatal(err)
+	}
+	if dst.creates != 0 || dst.updates != 1 {
+		t.Fatalf("creates=%d updates=%d", dst.creates, dst.updates)
+	}
+	if err := engine.Delete(ctx, "echo_abc"); err != nil {
+		t.Fatal(err)
+	}
+	if dst.deletes != 1 {
+		t.Fatalf("deletes = %d", dst.deletes)
+	}
+	mapping, err := st.GetEchoMapByNext(ctx, "echo_abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mapping != nil {
+		t.Fatal("mapping should be removed")
+	}
+}
+
+func TestReverseSkipsHistoricalUnmapped(t *testing.T) {
+	started := time.Unix(100, 0).UTC()
+	src := &fakeSource{echoes: map[string]model.Echo{
+		"echo_old": {ID: "echo_old", Content: "history", CreatedAt: 50},
+	}}
+	dst := newFakeSink()
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if _, err := st.EnsureStarted(context.Background(), store.DirectionNextToLegacy, started); err != nil {
+		t.Fatal(err)
+	}
+	engine := &Engine{
+		Source:       src,
+		Sink:         dst,
+		Store:        st,
+		StartedAt:    started,
+		Direction:    store.DirectionNextToLegacy,
+		ProbeCapsule: false,
+	}
+	if err := engine.Upsert(context.Background(), "echo_old"); err != nil {
+		t.Fatal(err)
+	}
+	if dst.creates != 0 {
+		t.Fatal("historical next echo should not be created")
 	}
 }
 

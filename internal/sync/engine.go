@@ -15,52 +15,62 @@ import (
 )
 
 type Engine struct {
-	Source    source.Source
-	Sink      sink.Sink
-	Store     *store.Store
-	StartedAt time.Time
-	Log       *slog.Logger
+	Source       source.Source
+	Sink         sink.Sink
+	Store        *store.Store
+	StartedAt    time.Time
+	Direction    string
+	ProbeCapsule bool
+	Log          *slog.Logger
 }
 
-func (e *Engine) Handle(ctx context.Context, kind, sourceEchoID string) error {
+func (e *Engine) Handle(ctx context.Context, kind, originEchoID string) error {
 	switch kind {
 	case store.JobDelete:
-		return e.Delete(ctx, sourceEchoID)
+		return e.Delete(ctx, originEchoID)
 	default:
-		return e.Upsert(ctx, sourceEchoID)
+		return e.Upsert(ctx, originEchoID)
 	}
 }
 
-func (e *Engine) Upsert(ctx context.Context, sourceEchoID string) error {
+func (e *Engine) reverse() bool {
+	return e.Direction == store.DirectionNextToLegacy
+}
+
+func (e *Engine) Upsert(ctx context.Context, originEchoID string) error {
 	var echo *model.Echo
 	err := withRetry(ctx, func() error {
-		got, err := e.Source.GetEcho(ctx, sourceEchoID)
+		got, err := e.Source.GetEcho(ctx, originEchoID)
 		if err != nil {
 			return err
 		}
 		echo = got
 		return nil
 	})
+	if errors.Is(err, source.ErrSkip) {
+		e.log().Info("skip echo", "origin_echo_id", originEchoID)
+		return nil
+	}
 	if errors.Is(err, source.ErrNotFound) {
-		return e.Delete(ctx, sourceEchoID)
+		return e.Delete(ctx, originEchoID)
 	}
 	if err != nil {
 		return err
 	}
 
-	mapping, err := e.Store.GetEchoMap(ctx, sourceEchoID)
+	mapping, err := e.getEchoMap(ctx, originEchoID)
 	if err != nil {
 		return err
 	}
-	if mapping == nil {
-		mapping, err = e.probeCapsule(ctx, sourceEchoID, echo.CreatedAt)
+	if mapping == nil && e.ProbeCapsule {
+		mapping, err = e.probeCapsule(ctx, originEchoID, echo.CreatedAt)
 		if err != nil {
 			return err
 		}
-		if mapping == nil && echo.CreatedAt > 0 && echo.CreatedAt < e.StartedAt.Unix() {
-			e.log().Info("skip historical echo", "source_echo_id", sourceEchoID)
-			return nil
-		}
+	}
+	if mapping == nil && echo.CreatedAt > 0 && echo.CreatedAt < e.StartedAt.Unix() {
+		e.log().Info("skip historical echo", "origin_echo_id", originEchoID)
+		return nil
 	}
 
 	hash := echo.Hash()
@@ -87,22 +97,17 @@ func (e *Engine) Upsert(ctx context.Context, sourceEchoID string) error {
 		if err != nil {
 			return err
 		}
-		return e.Store.PutEchoMap(ctx, store.EchoMap{
-			SourceEchoID:    sourceEchoID,
-			TargetEchoID:    created.ID,
-			TargetVersion:   created.Version,
-			ContentHash:     hash,
-			SourceCreatedAt: echo.CreatedAt,
-		})
+		return e.putEchoMap(ctx, originEchoID, created, hash, echo.CreatedAt)
 	}
 
 	return e.overwrite(ctx, mapping, in, hash, echo.CreatedAt)
 }
 
 func (e *Engine) overwrite(ctx context.Context, mapping *store.EchoMap, in sink.WriteInput, hash string, createdAt int64) error {
+	targetID := e.targetEchoID(mapping)
 	var current *sink.TargetEcho
 	err := withRetry(ctx, func() error {
-		got, err := e.Sink.GetEcho(ctx, mapping.TargetEchoID)
+		got, err := e.Sink.GetEcho(ctx, targetID)
 		if err != nil {
 			return err
 		}
@@ -122,29 +127,17 @@ func (e *Engine) overwrite(ctx context.Context, mapping *store.EchoMap, in sink.
 		if err != nil {
 			return err
 		}
-		return e.Store.PutEchoMap(ctx, store.EchoMap{
-			SourceEchoID:    mapping.SourceEchoID,
-			TargetEchoID:    created.ID,
-			TargetVersion:   created.Version,
-			ContentHash:     hash,
-			SourceCreatedAt: createdAt,
-		})
+		return e.putEchoMap(ctx, e.originEchoID(mapping), created, hash, createdAt)
 	}
 	if err != nil {
 		return err
 	}
 
-	updated, err := e.updateWithVersion(ctx, mapping.TargetEchoID, current.Version, in)
+	updated, err := e.updateWithVersion(ctx, targetID, current.Version, in)
 	if err != nil {
 		return err
 	}
-	return e.Store.PutEchoMap(ctx, store.EchoMap{
-		SourceEchoID:    mapping.SourceEchoID,
-		TargetEchoID:    updated.ID,
-		TargetVersion:   updated.Version,
-		ContentHash:     hash,
-		SourceCreatedAt: createdAt,
-	})
+	return e.putEchoMap(ctx, e.originEchoID(mapping), updated, hash, createdAt)
 }
 
 func (e *Engine) updateWithVersion(ctx context.Context, id string, version int64, in sink.WriteInput) (*sink.TargetEcho, error) {
@@ -186,16 +179,16 @@ func (e *Engine) updateWithVersion(ctx context.Context, id string, version int64
 	return updated, err
 }
 
-func (e *Engine) Delete(ctx context.Context, sourceEchoID string) error {
-	mapping, err := e.Store.GetEchoMap(ctx, sourceEchoID)
+func (e *Engine) Delete(ctx context.Context, originEchoID string) error {
+	mapping, err := e.getEchoMap(ctx, originEchoID)
 	if err != nil {
 		return err
 	}
 	targetID := ""
 	if mapping != nil {
-		targetID = mapping.TargetEchoID
-	} else {
-		capsuleID := model.CapsuleEchoID(sourceEchoID)
+		targetID = e.targetEchoID(mapping)
+	} else if e.ProbeCapsule {
+		capsuleID := model.CapsuleEchoID(originEchoID)
 		var target *sink.TargetEcho
 		err := withRetry(ctx, func() error {
 			got, err := e.Sink.GetEcho(ctx, capsuleID)
@@ -213,18 +206,18 @@ func (e *Engine) Delete(ctx context.Context, sourceEchoID string) error {
 		}
 	}
 	if targetID == "" {
-		return e.Store.DeleteEchoMap(ctx, sourceEchoID)
+		return e.deleteEchoMap(ctx, originEchoID)
 	}
 	if err := withRetry(ctx, func() error {
 		return e.Sink.DeleteEcho(ctx, targetID)
 	}); err != nil {
 		return err
 	}
-	return e.Store.DeleteEchoMap(ctx, sourceEchoID)
+	return e.deleteEchoMap(ctx, originEchoID)
 }
 
-func (e *Engine) probeCapsule(ctx context.Context, sourceEchoID string, createdAt int64) (*store.EchoMap, error) {
-	capsuleID := model.CapsuleEchoID(sourceEchoID)
+func (e *Engine) probeCapsule(ctx context.Context, originEchoID string, createdAt int64) (*store.EchoMap, error) {
+	capsuleID := model.CapsuleEchoID(originEchoID)
 	var target *sink.TargetEcho
 	err := withRetry(ctx, func() error {
 		got, err := e.Sink.GetEcho(ctx, capsuleID)
@@ -241,16 +234,17 @@ func (e *Engine) probeCapsule(ctx context.Context, sourceEchoID string, createdA
 		return nil, err
 	}
 	mapping := store.EchoMap{
-		SourceEchoID:    sourceEchoID,
-		TargetEchoID:    target.ID,
-		TargetVersion:   target.Version,
+		LegacyEchoID:    originEchoID,
+		NextEchoID:      target.ID,
+		NextVersion:     target.Version,
 		ContentHash:     "",
-		SourceCreatedAt: createdAt,
+		LegacyCreatedAt: createdAt,
+		NextCreatedAt:   createdAt,
 	}
 	if err := e.Store.PutEchoMap(ctx, mapping); err != nil {
 		return nil, err
 	}
-	return &mapping, nil
+	return e.Store.GetEchoMapByLegacy(ctx, originEchoID)
 }
 
 func (e *Engine) prepareRefs(ctx context.Context, echo model.Echo) ([]string, []string, error) {
@@ -286,14 +280,15 @@ func (e *Engine) ensureFile(ctx context.Context, att model.Attachment) (string, 
 	if att.SourceFileID == "" {
 		return "", fmt.Errorf("attachment missing source file id")
 	}
-	mapped, err := e.Store.GetFileMap(ctx, att.SourceFileID)
+	mapped, err := e.getFileMap(ctx, att.SourceFileID)
 	if err != nil {
 		return "", err
 	}
 	if mapped != nil {
+		targetFileID := e.targetFileID(mapped)
 		var exists bool
 		err := withRetry(ctx, func() error {
-			ok, err := e.Sink.FileExists(ctx, mapped.TargetFileID)
+			ok, err := e.Sink.FileExists(ctx, targetFileID)
 			exists = ok
 			return err
 		})
@@ -301,25 +296,27 @@ func (e *Engine) ensureFile(ctx context.Context, att model.Attachment) (string, 
 			return "", err
 		}
 		if exists {
-			return mapped.TargetFileID, nil
+			return targetFileID, nil
 		}
 	}
 
-	capsuleID := model.CapsuleFileID(att.SourceFileID)
-	var exists bool
-	err = withRetry(ctx, func() error {
-		ok, err := e.Sink.FileExists(ctx, capsuleID)
-		exists = ok
-		return err
-	})
-	if err != nil {
-		return "", err
-	}
-	if exists {
-		if err := e.Store.PutFileMap(ctx, store.FileMap{SourceFileID: att.SourceFileID, TargetFileID: capsuleID}); err != nil {
+	if e.ProbeCapsule {
+		capsuleID := model.CapsuleFileID(att.SourceFileID)
+		var exists bool
+		err = withRetry(ctx, func() error {
+			ok, err := e.Sink.FileExists(ctx, capsuleID)
+			exists = ok
+			return err
+		})
+		if err != nil {
 			return "", err
 		}
-		return capsuleID, nil
+		if exists {
+			if err := e.Store.PutFileMap(ctx, store.FileMap{LegacyFileID: att.SourceFileID, NextFileID: capsuleID}); err != nil {
+				return "", err
+			}
+			return capsuleID, nil
+		}
 	}
 
 	var name, contentType string
@@ -347,10 +344,77 @@ func (e *Engine) ensureFile(ctx context.Context, att model.Attachment) (string, 
 	if err != nil {
 		return "", err
 	}
-	if err := e.Store.PutFileMap(ctx, store.FileMap{SourceFileID: att.SourceFileID, TargetFileID: targetID}); err != nil {
+	if err := e.putFileMap(ctx, att.SourceFileID, targetID); err != nil {
 		return "", err
 	}
 	return targetID, nil
+}
+
+func (e *Engine) getEchoMap(ctx context.Context, originEchoID string) (*store.EchoMap, error) {
+	if e.reverse() {
+		return e.Store.GetEchoMapByNext(ctx, originEchoID)
+	}
+	return e.Store.GetEchoMapByLegacy(ctx, originEchoID)
+}
+
+func (e *Engine) deleteEchoMap(ctx context.Context, originEchoID string) error {
+	if e.reverse() {
+		return e.Store.DeleteEchoMapByNext(ctx, originEchoID)
+	}
+	return e.Store.DeleteEchoMapByLegacy(ctx, originEchoID)
+}
+
+func (e *Engine) originEchoID(mapping *store.EchoMap) string {
+	if e.reverse() {
+		return mapping.NextEchoID
+	}
+	return mapping.LegacyEchoID
+}
+
+func (e *Engine) targetEchoID(mapping *store.EchoMap) string {
+	if e.reverse() {
+		return mapping.LegacyEchoID
+	}
+	return mapping.NextEchoID
+}
+
+func (e *Engine) putEchoMap(ctx context.Context, originEchoID string, target *sink.TargetEcho, hash string, createdAt int64) error {
+	mapping := store.EchoMap{ContentHash: hash}
+	if e.reverse() {
+		mapping.LegacyEchoID = target.ID
+		mapping.NextEchoID = originEchoID
+		mapping.NextVersion = 0
+		mapping.LegacyCreatedAt = createdAt
+		mapping.NextCreatedAt = createdAt
+	} else {
+		mapping.LegacyEchoID = originEchoID
+		mapping.NextEchoID = target.ID
+		mapping.NextVersion = target.Version
+		mapping.LegacyCreatedAt = createdAt
+		mapping.NextCreatedAt = createdAt
+	}
+	return e.Store.PutEchoMap(ctx, mapping)
+}
+
+func (e *Engine) getFileMap(ctx context.Context, originFileID string) (*store.FileMap, error) {
+	if e.reverse() {
+		return e.Store.GetFileMapByNext(ctx, originFileID)
+	}
+	return e.Store.GetFileMapByLegacy(ctx, originFileID)
+}
+
+func (e *Engine) targetFileID(mapped *store.FileMap) string {
+	if e.reverse() {
+		return mapped.LegacyFileID
+	}
+	return mapped.NextFileID
+}
+
+func (e *Engine) putFileMap(ctx context.Context, originFileID, targetFileID string) error {
+	if e.reverse() {
+		return e.Store.PutFileMap(ctx, store.FileMap{LegacyFileID: targetFileID, NextFileID: originFileID})
+	}
+	return e.Store.PutFileMap(ctx, store.FileMap{LegacyFileID: originFileID, NextFileID: targetFileID})
 }
 
 func (e *Engine) log() *slog.Logger {

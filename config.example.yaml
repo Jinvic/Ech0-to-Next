@@ -12,3 +12,4 @@ legacy:
 next:
   base_url: https://next.example.com
   token: "${NEXT_TOKEN}"
+  webhook_secret: "${NEXT_WEBHOOK_SECRET}"

@@ -13,8 +13,12 @@ import (
 	"github.com/Jinvic/ech0-to-next/internal/authcheck"
 	"github.com/Jinvic/ech0-to-next/internal/config"
 	"github.com/Jinvic/ech0-to-next/internal/httpapi"
-	"github.com/Jinvic/ech0-to-next/internal/sink/next"
+	"github.com/Jinvic/ech0-to-next/internal/sink"
+	legacysink "github.com/Jinvic/ech0-to-next/internal/sink/legacy"
+	nextsink "github.com/Jinvic/ech0-to-next/internal/sink/next"
+	"github.com/Jinvic/ech0-to-next/internal/source"
 	"github.com/Jinvic/ech0-to-next/internal/source/legacy"
+	nextsrc "github.com/Jinvic/ech0-to-next/internal/source/next"
 	"github.com/Jinvic/ech0-to-next/internal/store"
 	syncer "github.com/Jinvic/ech0-to-next/internal/sync"
 )
@@ -47,11 +51,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	sourceClient := legacy.New(cfg.Legacy.BaseURL, cfg.Legacy.Token)
-	sourceClient.SetLogger(log)
-	sinkClient := next.New(cfg.Next.BaseURL, cfg.Next.Token)
-	sinkClient.SetLogger(log)
-	checked, err := authcheck.Verify(ctx, sourceClient, sinkClient)
+	legacyClient := legacy.New(cfg.Legacy.BaseURL, cfg.Legacy.Token)
+	legacyClient.SetLogger(log)
+	nextClient := nextsink.New(cfg.Next.BaseURL, cfg.Next.Token)
+	nextClient.SetLogger(log)
+	checked, err := authcheck.Verify(ctx, cfg.Direction, legacyClient, nextClient)
 	if err != nil {
 		log.Error("token scope check", "err", err)
 		os.Exit(1)
@@ -61,18 +65,40 @@ func main() {
 		"next_user", checked.NextUsername,
 		"next_audience", checked.NextAudience,
 	)
+
+	var src source.Source
+	var dst sink.Sink
+	secret := cfg.Legacy.WebhookSecret
+	probeCapsule := true
+	if cfg.Direction == config.DirectionNextToLegacy {
+		nextSource := nextsrc.New(cfg.Next.BaseURL, cfg.Next.Token)
+		nextSource.SetLogger(log)
+		legacySink := legacysink.New(cfg.Legacy.BaseURL, cfg.Legacy.Token)
+		legacySink.SetLogger(log)
+		src = nextSource
+		dst = legacySink
+		secret = cfg.Next.WebhookSecret
+		probeCapsule = false
+	} else {
+		src = legacyClient
+		dst = nextClient
+	}
+
 	engine := &syncer.Engine{
-		Source:    sourceClient,
-		Sink:      sinkClient,
-		Store:     st,
-		StartedAt: started,
-		Log:       log,
+		Source:       src,
+		Sink:         dst,
+		Store:        st,
+		StartedAt:    started,
+		Direction:    cfg.Direction,
+		ProbeCapsule: probeCapsule,
+		Log:          log,
 	}
 	worker := &syncer.Worker{Engine: engine, Store: st, Log: log}
 
 	api := &httpapi.Server{
 		Store:         st,
-		WebhookSecret: cfg.Legacy.WebhookSecret,
+		Direction:     cfg.Direction,
+		WebhookSecret: secret,
 		MaxSkew:       cfg.WebhookMaxSkew,
 		Log:           log,
 	}
