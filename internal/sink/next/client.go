@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -30,6 +31,10 @@ type Client struct {
 
 func New(baseURL, token string) *Client {
 	return &Client{http: httputil.New(baseURL, token)}
+}
+
+func (c *Client) SetLogger(log *slog.Logger) {
+	c.http.Log = log
 }
 
 type flexInt64 int64

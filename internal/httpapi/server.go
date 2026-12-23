@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Jinvic/ech0-to-next/internal/httputil"
 	"github.com/Jinvic/ech0-to-next/internal/source/legacy"
 	"github.com/Jinvic/ech0-to-next/internal/store"
 )
@@ -37,6 +38,13 @@ func (s *Server) handleLegacyHook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "read body", http.StatusBadRequest)
 		return
 	}
+	s.log().Debug("webhook request",
+		"method", r.Method,
+		"url", r.URL.RequestURI(),
+		"remote", r.RemoteAddr,
+		"headers", httputil.HeaderMap(r.Header),
+		"body", string(body),
+	)
 	now := time.Now().UTC()
 	if s.Now != nil {
 		now = s.Now().UTC()

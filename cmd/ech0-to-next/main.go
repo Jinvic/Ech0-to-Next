@@ -28,6 +28,7 @@ func main() {
 		os.Exit(1)
 	}
 	log := newLogger(cfg.LogLevel)
+	slog.SetDefault(log)
 
 	st, err := store.Open(cfg.DataDir)
 	if err != nil {
@@ -45,9 +46,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	sourceClient := legacy.New(cfg.Legacy.BaseURL, cfg.Legacy.Token)
+	sourceClient.SetLogger(log)
+	sinkClient := next.New(cfg.Next.BaseURL, cfg.Next.Token)
+	sinkClient.SetLogger(log)
 	engine := &syncer.Engine{
-		Source:    legacy.New(cfg.Legacy.BaseURL, cfg.Legacy.Token),
-		Sink:      next.New(cfg.Next.BaseURL, cfg.Next.Token),
+		Source:    sourceClient,
+		Sink:      sinkClient,
 		Store:     st,
 		StartedAt: started,
 		Log:       log,

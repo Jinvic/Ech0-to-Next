@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ type Client struct {
 	HTTP    *http.Client
 	BaseURL string
 	Token   string
+	Log     *slog.Logger
 }
 
 func New(baseURL, token string) *Client {
@@ -58,7 +60,49 @@ func (c *Client) Do(ctx context.Context, method, path string, body io.Reader, co
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	return c.DoRequest(req)
+}
+
+func (c *Client) DoRequest(req *http.Request) (*http.Response, error) {
+	if err := c.logRequest(req); err != nil {
+		return nil, err
+	}
 	return c.HTTP.Do(req)
+}
+
+func (c *Client) logRequest(req *http.Request) error {
+	log := c.logger()
+	if !log.Enabled(req.Context(), slog.LevelDebug) {
+		return nil
+	}
+	var raw []byte
+	if req.Body != nil {
+		var err error
+		raw, err = io.ReadAll(req.Body)
+		_ = req.Body.Close()
+		if err != nil {
+			return err
+		}
+		req.Body = io.NopCloser(bytes.NewReader(raw))
+		req.GetBody = func() (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(raw)), nil
+		}
+		req.ContentLength = int64(len(raw))
+	}
+	log.Debug("api request",
+		"method", req.Method,
+		"url", req.URL.String(),
+		"headers", HeaderMap(req.Header),
+		"body", BodyForLog(req.Header.Get("Content-Type"), raw),
+	)
+	return nil
+}
+
+func (c *Client) logger() *slog.Logger {
+	if c.Log != nil {
+		return c.Log
+	}
+	return slog.Default()
 }
 
 func ReadLimited(r io.Reader, limit int64) ([]byte, error) {

@@ -1,7 +1,7 @@
 direction: legacy_to_next
 listen: ":8787"
 data_dir: ./data
-log_level: info
+log_level: info # debug 会打印完整 webhook 与出站 API 请求
 webhook_max_skew: 300
 
 legacy:

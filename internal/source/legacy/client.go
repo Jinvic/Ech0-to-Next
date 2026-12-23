@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -20,6 +21,10 @@ type Client struct {
 
 func New(baseURL, token string) *Client {
 	return &Client{http: httputil.New(baseURL, token)}
+}
+
+func (c *Client) SetLogger(log *slog.Logger) {
+	c.http.Log = log
 }
 
 type resultEnvelope[T any] struct {
@@ -101,7 +106,7 @@ func (c *Client) downloadURL(ctx context.Context, rawURL string, att model.Attac
 	if err != nil {
 		return "", "", nil, err
 	}
-	resp, err := c.http.HTTP.Do(req)
+	resp, err := c.http.DoRequest(req)
 	if err != nil {
 		return "", "", nil, err
 	}

@@ -18,6 +18,8 @@ export NEXT_TOKEN=...
 go run ./cmd/ech0-to-next -config config.yaml
 ```
 
+排查问题时把 `log_level` 设为 `debug`。此时会打印收到的完整 webhook 请求，以及发往旧站 / 新站的 API 请求。`Authorization` 等凭据会打码；文件上传的二进制体会只记录大小。
+
 在旧实例把 webhook URL 配成 `http(s)://<sync-host>:8787/hook/legacy`，secret 与 `legacy.webhook_secret` 一致。
 
 同机部署时，旧 Ech0 默认拒绝内网 webhook URL，需要设置 `ECH0_EGRESS_ALLOW_PRIVATE=true`，或把同步服务放到旧站能访问的地址。
