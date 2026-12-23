@@ -60,3 +60,33 @@ func TestNextClientCreateAndUpload(t *testing.T) {
 		t.Fatalf("created = %+v", created)
 	}
 }
+
+func TestNextClientUpdateOmitsKind(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("PATCH /api/v1/echoes/echo_abc", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var dto map[string]any
+		if err := json.Unmarshal(body, &dto); err != nil {
+			t.Errorf("json: %v", err)
+		}
+		if _, ok := dto["kind"]; ok {
+			t.Errorf("kind should be omitted, got %v", dto["kind"])
+		}
+		if dto["version"] != "2" && dto["version"] != float64(2) {
+			t.Errorf("version = %v", dto["version"])
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "echo_abc", "version": "3"})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	updated, err := New(srv.URL, "token").UpdateEcho(context.Background(), "echo_abc", 2, sink.WriteInput{
+		Echo: model.Echo{Content: "updated"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.ID != "echo_abc" || updated.Version != 3 {
+		t.Fatalf("updated = %+v", updated)
+	}
+}

@@ -146,6 +146,7 @@ func (c *Client) CreateEcho(ctx context.Context, in sink.WriteInput) (*sink.Targ
 
 func (c *Client) UpdateEcho(ctx context.Context, id string, version int64, in sink.WriteInput) (*sink.TargetEcho, error) {
 	dto := toDTO(in)
+	dto.Kind = ""
 	dto.Version = flexInt64(version)
 	return c.writeEcho(ctx, http.MethodPatch, "/api/v1/echoes/"+id, dto)
 }
