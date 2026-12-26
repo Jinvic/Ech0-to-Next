@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 ### 新增
 
 - GitHub Actions：推送与 Pull Request 运行测试；推送版本标签时交叉编译二进制并创建 GitHub Release
