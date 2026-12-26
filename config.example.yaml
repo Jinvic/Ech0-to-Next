@@ -1,4 +1,6 @@
+# only one of the following two directions can be enabled
 direction: legacy_to_next
+# direction: next_to_legacy
 listen: ":8787"
 data_dir: ./data
 log_level: info # debug 会打印完整 webhook 与出站 API 请求
