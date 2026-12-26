@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jinvic/ech0-to-next/internal/source/legacy"
-	nextsrc "github.com/Jinvic/ech0-to-next/internal/source/next"
+	"github.com/Jinvic/ech0-to-next/internal/legacy"
+	"github.com/Jinvic/ech0-to-next/internal/next"
 	"github.com/Jinvic/ech0-to-next/internal/store"
 )
 
@@ -119,7 +119,7 @@ func TestNextHookEnqueuesEcho(t *testing.T) {
 	body := []byte(`{"type":"echo.updated","echoUpdated":{"echo":{"id":"echo_9","kind":"echo"}}}`)
 	req := httptest.NewRequest(http.MethodPost, "/hook/next", bytes.NewReader(body))
 	ts := strconv.FormatInt(now.Unix(), 10)
-	sig, err := nextsrc.SignBody(secret, "evt_9", ts, body)
+	sig, err := next.SignBody(secret, "evt_9", ts, body)
 	if err != nil {
 		t.Fatal(err)
 	}

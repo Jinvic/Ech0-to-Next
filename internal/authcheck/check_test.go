@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/Jinvic/ech0-to-next/internal/config"
-	"github.com/Jinvic/ech0-to-next/internal/sink/next"
-	"github.com/Jinvic/ech0-to-next/internal/source/legacy"
+	"github.com/Jinvic/ech0-to-next/internal/legacy"
+	"github.com/Jinvic/ech0-to-next/internal/next"
 )
 
 func TestVerifyAcceptsRequiredScopes(t *testing.T) {

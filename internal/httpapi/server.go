@@ -8,8 +8,8 @@ import (
 
 	"github.com/Jinvic/ech0-to-next/internal/config"
 	"github.com/Jinvic/ech0-to-next/internal/httputil"
-	"github.com/Jinvic/ech0-to-next/internal/source/legacy"
-	nextsrc "github.com/Jinvic/ech0-to-next/internal/source/next"
+	"github.com/Jinvic/ech0-to-next/internal/legacy"
+	"github.com/Jinvic/ech0-to-next/internal/next"
 	"github.com/Jinvic/ech0-to-next/internal/store"
 )
 
@@ -76,23 +76,23 @@ func (s *Server) handleNextHook(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := nextsrc.VerifyWebhook(s.WebhookSecret, s.MaxSkew, r, body, now); err != nil {
+	if err := next.VerifyWebhook(s.WebhookSecret, s.MaxSkew, r, body, now); err != nil {
 		s.log().Warn("webhook verify failed", "err", err)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	ev, err := nextsrc.ParseWebhook(body)
+	ev, err := next.ParseWebhook(body)
 	if err != nil {
 		s.log().Warn("webhook parse failed", "err", err)
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	if !nextsrc.IsEchoTopic(ev.Topic) || ev.EchoID == "" {
+	if !next.IsEchoTopic(ev.Topic) || ev.EchoID == "" {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ignored"))
 		return
 	}
-	s.enqueue(w, r, ev.Topic == nextsrc.TopicDeleted, ev.EchoID)
+	s.enqueue(w, r, ev.Topic == next.TopicDeleted, ev.EchoID)
 }
 
 func (s *Server) readWebhook(w http.ResponseWriter, r *http.Request) ([]byte, time.Time, bool) {

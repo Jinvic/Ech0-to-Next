@@ -48,7 +48,7 @@ func TestNextGetAndDownload(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	c := New(srv.URL, "token")
+	c := New(srv.URL, "token").AsSource()
 	echo, err := c.GetEcho(context.Background(), "echo_abc")
 	if err != nil {
 		t.Fatal(err)
@@ -84,5 +84,53 @@ func TestNextGetAndDownload(t *testing.T) {
 	}
 	if name != "a.png" || ct != "image/png" || string(data) != "png-bytes" {
 		t.Fatalf("download from metadata %s %s %s", name, ct, data)
+	}
+}
+
+func TestNextClientVersion(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/instance", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"releaseVersion": "1.0.0-rc.1"})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	got, err := New(srv.URL, "").Version(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "1.0.0-rc.1" {
+		t.Fatalf("version = %q", got)
+	}
+}
+
+func TestNextClientSession(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/auth/session", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"session": map[string]any{
+				"scopes":   []string{"echo:read", "echo:write", "file:read", "file:write"},
+				"audience": "api",
+				"user":     map[string]string{"username": "neo"},
+			},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	got, err := New(srv.URL, "token").Session(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Username != "neo" || got.Audience != "api" || len(got.Scopes) != 4 {
+		t.Fatalf("session = %+v", got)
+	}
+
+	if _, err := New(srv.URL, "bad").Session(context.Background()); err == nil {
+		t.Fatal("expected invalid token")
 	}
 }

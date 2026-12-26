@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -17,22 +17,8 @@ import (
 	"github.com/Jinvic/ech0-to-next/internal/sink"
 )
 
-type Client struct {
-	http *httputil.Client
-}
-
-func New(baseURL, token string) *Client {
-	return &Client{http: httputil.New(baseURL, token)}
-}
-
-func (c *Client) SetLogger(log *slog.Logger) {
-	c.http.Log = log
-}
-
-type resultEnvelope[T any] struct {
-	Code    int    `json:"code"`
-	Message string `json:"msg"`
-	Data    T      `json:"data"`
+type Sink struct {
+	*Client
 }
 
 type echoDTO struct {
@@ -60,59 +46,31 @@ type extensionDTO struct {
 	Payload map[string]any `json:"payload"`
 }
 
-type fileDTO struct {
-	ID          string `json:"id"`
-	Category    string `json:"category"`
-	ContentType string `json:"content_type"`
-	Name        string `json:"name"`
-}
-
-func (c *Client) GetEcho(ctx context.Context, id string) (*sink.TargetEcho, error) {
-	resp, err := c.http.Do(ctx, http.MethodGet, "/api/echo/"+id, nil, "")
+func (s *Sink) GetEcho(ctx context.Context, id string) (*sink.TargetEcho, error) {
+	got, _, err := s.getEcho(ctx, id)
 	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, err := httputil.ReadLimited(resp.Body, 8<<20)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, sink.ErrNotFound
-	}
-	var env resultEnvelope[echoDTO]
-	if err := json.Unmarshal(body, &env); err != nil {
-		if resp.StatusCode >= 300 {
-			return nil, httputil.StatusFromResponse(resp, body)
-		}
-		return nil, fmt.Errorf("decode echo: %w", err)
-	}
-	if env.Code != 1 {
-		if looksNotFound(env.Message) || resp.StatusCode == http.StatusNotFound {
+		if errors.Is(err, errNotFound) {
 			return nil, sink.ErrNotFound
 		}
-		return nil, fmt.Errorf("legacy get echo: %s", env.Message)
+		return nil, err
 	}
-	if env.Data.ID == "" {
-		return nil, sink.ErrNotFound
-	}
-	return &sink.TargetEcho{ID: env.Data.ID, Version: 0}, nil
+	return &sink.TargetEcho{ID: got.ID, Version: 0}, nil
 }
 
-func (c *Client) CreateEcho(ctx context.Context, in sink.WriteInput) (*sink.TargetEcho, error) {
-	return c.writeEcho(ctx, http.MethodPost, toDTO("", in))
+func (s *Sink) CreateEcho(ctx context.Context, in sink.WriteInput) (*sink.TargetEcho, error) {
+	return s.writeEcho(ctx, http.MethodPost, toDTO("", in))
 }
 
-func (c *Client) UpdateEcho(ctx context.Context, id string, _ int64, in sink.WriteInput) (*sink.TargetEcho, error) {
-	return c.writeEcho(ctx, http.MethodPut, toDTO(id, in))
+func (s *Sink) UpdateEcho(ctx context.Context, id string, _ int64, in sink.WriteInput) (*sink.TargetEcho, error) {
+	return s.writeEcho(ctx, http.MethodPut, toDTO(id, in))
 }
 
-func (c *Client) writeEcho(ctx context.Context, method string, dto echoDTO) (*sink.TargetEcho, error) {
+func (s *Sink) writeEcho(ctx context.Context, method string, dto echoDTO) (*sink.TargetEcho, error) {
 	raw, err := json.Marshal(dto)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.http.Do(ctx, method, "/api/echo", httputil.JSONBody(raw), "application/json")
+	resp, err := s.http.Do(ctx, method, "/api/echo", httputil.JSONBody(raw), "application/json")
 	if err != nil {
 		return nil, err
 	}
@@ -146,8 +104,8 @@ func (c *Client) writeEcho(ctx context.Context, method string, dto echoDTO) (*si
 	return &sink.TargetEcho{ID: env.Data.ID, Version: 0}, nil
 }
 
-func (c *Client) DeleteEcho(ctx context.Context, id string) error {
-	resp, err := c.http.Do(ctx, http.MethodDelete, "/api/echo/"+id, nil, "")
+func (s *Sink) DeleteEcho(ctx context.Context, id string) error {
+	resp, err := s.http.Do(ctx, http.MethodDelete, "/api/echo/"+id, nil, "")
 	if err != nil {
 		return err
 	}
@@ -172,7 +130,7 @@ func (c *Client) DeleteEcho(ctx context.Context, id string) error {
 	return nil
 }
 
-func (c *Client) EnsureTag(_ context.Context, label string) (string, error) {
+func (s *Sink) EnsureTag(_ context.Context, label string) (string, error) {
 	label = strings.TrimSpace(label)
 	if label == "" {
 		return "", fmt.Errorf("tag label is required")
@@ -180,7 +138,7 @@ func (c *Client) EnsureTag(_ context.Context, label string) (string, error) {
 	return label, nil
 }
 
-func (c *Client) UploadFile(ctx context.Context, name, contentType string, data []byte) (string, error) {
+func (s *Sink) UploadFile(ctx context.Context, name, contentType string, data []byte) (string, error) {
 	if name == "" {
 		name = "file"
 	}
@@ -204,7 +162,7 @@ func (c *Client) UploadFile(ctx context.Context, name, contentType string, data 
 	if err := w.Close(); err != nil {
 		return "", err
 	}
-	resp, err := c.http.Do(ctx, http.MethodPost, "/api/files/upload", &buf, w.FormDataContentType())
+	resp, err := s.http.Do(ctx, http.MethodPost, "/api/files/upload", &buf, w.FormDataContentType())
 	if err != nil {
 		return "", err
 	}
@@ -229,8 +187,8 @@ func (c *Client) UploadFile(ctx context.Context, name, contentType string, data 
 	return env.Data.ID, nil
 }
 
-func (c *Client) FileExists(ctx context.Context, id string) (bool, error) {
-	file, err := c.getFile(ctx, id)
+func (s *Sink) FileExists(ctx context.Context, id string) (bool, error) {
+	file, err := s.getFile(ctx, id)
 	if err != nil {
 		return false, err
 	}
@@ -240,8 +198,8 @@ func (c *Client) FileExists(ctx context.Context, id string) (bool, error) {
 // FileMatches reports whether an existing legacy file can be reused for the
 // given attachment. Files uploaded without category were stored as "file" and
 // are invisible to the legacy timeline, so they must be uploaded again.
-func (c *Client) FileMatches(ctx context.Context, id, name, contentType string) (bool, error) {
-	file, err := c.getFile(ctx, id)
+func (s *Sink) FileMatches(ctx context.Context, id, name, contentType string) (bool, error) {
+	file, err := s.getFile(ctx, id)
 	if err != nil || file == nil {
 		return false, err
 	}
@@ -251,45 +209,6 @@ func (c *Client) FileMatches(ctx context.Context, id, name, contentType string) 
 		got = "file"
 	}
 	return got == want, nil
-}
-
-func (c *Client) getFile(ctx context.Context, id string) (*fileDTO, error) {
-	resp, err := c.http.Do(ctx, http.MethodGet, "/api/file/"+id, nil, "")
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, err := httputil.ReadLimited(resp.Body, 1<<20)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	var env resultEnvelope[fileDTO]
-	if err := json.Unmarshal(body, &env); err != nil {
-		if resp.StatusCode >= 300 {
-			return nil, httputil.StatusFromResponse(resp, body)
-		}
-		return nil, fmt.Errorf("decode file: %w", err)
-	}
-	if env.Code != 1 {
-		if looksNotFound(env.Message) {
-			return nil, nil
-		}
-		if resp.StatusCode >= 300 {
-			return nil, httputil.StatusFromResponse(resp, body)
-		}
-		return nil, fmt.Errorf("legacy get file: %s", env.Message)
-	}
-	if env.Data.ID == "" && id == "" {
-		return nil, nil
-	}
-	file := env.Data
-	if file.ID == "" {
-		file.ID = id
-	}
-	return &file, nil
 }
 
 func legacyUploadCategory(name, contentType string) string {
@@ -359,15 +278,6 @@ func toDTO(id string, in sink.WriteInput) echoDTO {
 		}
 	}
 	return dto
-}
-
-func looksNotFound(msg string) bool {
-	m := strings.ToLower(msg)
-	return strings.Contains(m, "not found") ||
-		strings.Contains(m, "echo_not_found") ||
-		strings.Contains(msg, "不存在") ||
-		strings.Contains(msg, "找不到Echo") ||
-		strings.Contains(msg, "找不到文件")
 }
 
 func escapeQuotes(s string) string {

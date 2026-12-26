@@ -5,16 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/Jinvic/ech0-to-next/internal/httputil"
-	"github.com/Jinvic/ech0-to-next/internal/model"
-	"github.com/Jinvic/ech0-to-next/internal/source"
 )
 
 type Client struct {
@@ -27,6 +23,14 @@ func New(baseURL, token string) *Client {
 
 func (c *Client) SetLogger(log *slog.Logger) {
 	c.http.Log = log
+}
+
+func (c *Client) AsSource() *Source {
+	return &Source{Client: c}
+}
+
+func (c *Client) AsSink() *Sink {
+	return &Sink{Client: c}
 }
 
 type resultEnvelope[T any] struct {
@@ -45,6 +49,13 @@ type accessClaims struct {
 	Type     string   `json:"typ"`
 	Scopes   []string `json:"scope"`
 	Expires  int64    `json:"exp"`
+}
+
+type fileDTO struct {
+	ID          string `json:"id"`
+	Category    string `json:"category"`
+	ContentType string `json:"content_type"`
+	Name        string `json:"name"`
 }
 
 func (c *Client) InspectToken() (*TokenInfo, error) {
@@ -132,151 +143,85 @@ func decodeAccessToken(token string) (*accessClaims, error) {
 	return &claims, nil
 }
 
-func (c *Client) GetEcho(ctx context.Context, id string) (*model.Echo, error) {
+func (c *Client) getEcho(ctx context.Context, id string) (*legacyEcho, int, error) {
 	resp, err := c.http.Do(ctx, http.MethodGet, "/api/echo/"+id, nil, "")
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
 	body, err := httputil.ReadLimited(resp.Body, 8<<20)
 	if err != nil {
-		return nil, err
+		return nil, resp.StatusCode, err
 	}
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, source.ErrNotFound
+		return nil, resp.StatusCode, errNotFound
 	}
 	var env resultEnvelope[legacyEcho]
 	if err := json.Unmarshal(body, &env); err != nil {
 		if resp.StatusCode >= 300 {
-			return nil, httputil.StatusFromResponse(resp, body)
+			return nil, resp.StatusCode, httputil.StatusFromResponse(resp, body)
 		}
-		return nil, fmt.Errorf("decode echo: %w", err)
+		return nil, resp.StatusCode, fmt.Errorf("decode echo: %w", err)
 	}
 	if env.Code != 1 {
 		if looksNotFound(env.Message) || resp.StatusCode == http.StatusNotFound {
-			return nil, source.ErrNotFound
+			return nil, resp.StatusCode, errNotFound
 		}
-		return nil, fmt.Errorf("legacy get echo: %s", env.Message)
+		return nil, resp.StatusCode, fmt.Errorf("legacy get echo: %s", env.Message)
 	}
 	if env.Data.ID == "" {
-		return nil, source.ErrNotFound
+		return nil, resp.StatusCode, errNotFound
 	}
-	echo := mapEcho(env.Data)
-	return &echo, nil
+	echo := env.Data
+	return &echo, resp.StatusCode, nil
 }
 
-func (c *Client) DownloadFile(ctx context.Context, att model.Attachment) (string, string, []byte, error) {
-	if att.SourceFileID == "" {
-		return "", "", nil, fmt.Errorf("missing source file id")
-	}
-	resp, err := c.http.Do(ctx, http.MethodGet, "/api/file/"+att.SourceFileID+"/stream", nil, "")
+func (c *Client) getFile(ctx context.Context, id string) (*fileDTO, error) {
+	resp, err := c.http.Do(ctx, http.MethodGet, "/api/file/"+id, nil, "")
 	if err != nil {
-		return "", "", nil, err
+		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTemporaryRedirect || resp.StatusCode == http.StatusFound {
-		loc := resp.Header.Get("Location")
-		if loc == "" {
-			return "", "", nil, fmt.Errorf("file redirect missing location")
+	body, err := httputil.ReadLimited(resp.Body, 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	var env resultEnvelope[fileDTO]
+	if err := json.Unmarshal(body, &env); err != nil {
+		if resp.StatusCode >= 300 {
+			return nil, httputil.StatusFromResponse(resp, body)
 		}
-		return c.downloadURL(ctx, loc, att)
+		return nil, fmt.Errorf("decode file: %w", err)
 	}
-	if resp.StatusCode >= 300 {
-		body, _ := httputil.ReadLimited(resp.Body, 1<<20)
-		return "", "", nil, httputil.StatusFromResponse(resp, body)
+	if env.Code != 1 {
+		if looksNotFound(env.Message) {
+			return nil, nil
+		}
+		if resp.StatusCode >= 300 {
+			return nil, httputil.StatusFromResponse(resp, body)
+		}
+		return nil, fmt.Errorf("legacy get file: %s", env.Message)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 512<<20))
-	if err != nil {
-		return "", "", nil, err
+	if env.Data.ID == "" && id == "" {
+		return nil, nil
 	}
-	name := att.Name
-	if name == "" {
-		name = att.SourceFileID
+	file := env.Data
+	if file.ID == "" {
+		file.ID = id
 	}
-	ct := att.ContentType
-	if ct == "" {
-		ct = resp.Header.Get("Content-Type")
-	}
-	return name, ct, data, nil
+	return &file, nil
 }
 
-func (c *Client) downloadURL(ctx context.Context, rawURL string, att model.Attachment) (string, string, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return "", "", nil, err
-	}
-	resp, err := c.http.DoRequest(req)
-	if err != nil {
-		return "", "", nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		body, _ := httputil.ReadLimited(resp.Body, 1<<20)
-		return "", "", nil, httputil.StatusFromResponse(resp, body)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 512<<20))
-	if err != nil {
-		return "", "", nil, err
-	}
-	name := att.Name
-	if name == "" {
-		name = att.SourceFileID
-	}
-	ct := att.ContentType
-	if ct == "" {
-		ct = resp.Header.Get("Content-Type")
-	}
-	return name, ct, data, nil
-}
+var errNotFound = fmt.Errorf("legacy echo not found")
 
 func looksNotFound(msg string) bool {
 	m := strings.ToLower(msg)
 	return strings.Contains(m, "not found") ||
 		strings.Contains(m, "echo_not_found") ||
 		strings.Contains(msg, "不存在") ||
-		strings.Contains(msg, "找不到Echo")
-}
-
-func mapEcho(in legacyEcho) model.Echo {
-	out := model.Echo{
-		ID:        in.ID,
-		Content:   in.Content,
-		Layout:    in.Layout,
-		Private:   in.Private,
-		CreatedAt: in.CreatedAt,
-	}
-	for _, tag := range in.Tags {
-		if name := strings.TrimSpace(tag.Name); name != "" {
-			out.Tags = append(out.Tags, name)
-		}
-	}
-	for _, ef := range in.EchoFiles {
-		fileID := ef.File.ID
-		if fileID == "" {
-			fileID = ef.FileID
-		}
-		out.Attachments = append(out.Attachments, model.Attachment{
-			SourceFileID: fileID,
-			Name:         ef.File.Name,
-			ContentType:  ef.File.ContentType,
-			Size:         ef.File.Size,
-			SortOrder:    ef.SortOrder,
-			URL:          ef.File.URL,
-			StorageType:  ef.File.StorageType,
-		})
-	}
-	sort.SliceStable(out.Attachments, func(i, j int) bool {
-		if out.Attachments[i].SortOrder == out.Attachments[j].SortOrder {
-			return out.Attachments[i].SourceFileID < out.Attachments[j].SourceFileID
-		}
-		return out.Attachments[i].SortOrder < out.Attachments[j].SortOrder
-	})
-	if in.Extension != nil && strings.TrimSpace(in.Extension.Type) != "" {
-		out.Extension = &model.Extension{
-			Type:          model.MapLegacyExtensionType(in.Extension.Type),
-			SchemaVersion: 1,
-			Payload:       in.Extension.Payload,
-		}
-	}
-	return out
+		strings.Contains(msg, "找不到Echo") ||
+		strings.Contains(msg, "找不到文件")
 }

@@ -51,7 +51,7 @@ func TestLegacyGetAndDownload(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	c := New(srv.URL, "token")
+	c := New(srv.URL, "token").AsSource()
 	echo, err := c.GetEcho(context.Background(), "src-1")
 	if err != nil {
 		t.Fatal(err)

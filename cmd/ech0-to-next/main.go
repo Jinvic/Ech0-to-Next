@@ -14,12 +14,10 @@ import (
 	"github.com/Jinvic/ech0-to-next/internal/authcheck"
 	"github.com/Jinvic/ech0-to-next/internal/config"
 	"github.com/Jinvic/ech0-to-next/internal/httpapi"
+	"github.com/Jinvic/ech0-to-next/internal/legacy"
+	"github.com/Jinvic/ech0-to-next/internal/next"
 	"github.com/Jinvic/ech0-to-next/internal/sink"
-	legacysink "github.com/Jinvic/ech0-to-next/internal/sink/legacy"
-	nextsink "github.com/Jinvic/ech0-to-next/internal/sink/next"
 	"github.com/Jinvic/ech0-to-next/internal/source"
-	"github.com/Jinvic/ech0-to-next/internal/source/legacy"
-	nextsrc "github.com/Jinvic/ech0-to-next/internal/source/next"
 	"github.com/Jinvic/ech0-to-next/internal/store"
 	syncer "github.com/Jinvic/ech0-to-next/internal/sync"
 	"github.com/Jinvic/ech0-to-next/internal/version"
@@ -65,7 +63,7 @@ func main() {
 
 	legacyClient := legacy.New(cfg.Legacy.BaseURL, cfg.Legacy.Token)
 	legacyClient.SetLogger(log)
-	nextClient := nextsink.New(cfg.Next.BaseURL, cfg.Next.Token)
+	nextClient := next.New(cfg.Next.BaseURL, cfg.Next.Token)
 	nextClient.SetLogger(log)
 	checked, err := authcheck.Verify(ctx, cfg.Direction, legacyClient, nextClient)
 	if err != nil {
@@ -87,17 +85,13 @@ func main() {
 	secret := cfg.Legacy.WebhookSecret
 	probeCapsule := true
 	if cfg.Direction == config.DirectionNextToLegacy {
-		nextSource := nextsrc.New(cfg.Next.BaseURL, cfg.Next.Token)
-		nextSource.SetLogger(log)
-		legacySink := legacysink.New(cfg.Legacy.BaseURL, cfg.Legacy.Token)
-		legacySink.SetLogger(log)
-		src = nextSource
-		dst = legacySink
+		src = nextClient.AsSource()
+		dst = legacyClient.AsSink()
 		secret = cfg.Next.WebhookSecret
 		probeCapsule = false
 	} else {
-		src = legacyClient
-		dst = nextClient
+		src = legacyClient.AsSource()
+		dst = nextClient.AsSink()
 	}
 
 	engine := &syncer.Engine{

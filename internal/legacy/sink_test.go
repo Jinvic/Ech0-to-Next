@@ -47,7 +47,7 @@ func TestLegacySinkWriteAndUpload(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	c := New(srv.URL, "token")
+	c := New(srv.URL, "token").AsSink()
 	ctx := context.Background()
 	fileID, err := c.UploadFile(ctx, "a.png", "image/png", []byte("png"))
 	if err != nil || fileID != "legacy-file" {

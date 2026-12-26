@@ -2,10 +2,9 @@ package next
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -16,84 +15,17 @@ import (
 	"github.com/Jinvic/ech0-to-next/internal/source"
 )
 
-type Client struct {
-	http *httputil.Client
+type Source struct {
+	*Client
 }
 
-func New(baseURL, token string) *Client {
-	return &Client{http: httputil.New(baseURL, token)}
-}
-
-func (c *Client) SetLogger(log *slog.Logger) {
-	c.http.Log = log
-}
-
-type echoDTO struct {
-	ID          string          `json:"id"`
-	Kind        string          `json:"kind"`
-	Status      string          `json:"status"`
-	Content     string          `json:"content"`
-	Layout      string          `json:"layout"`
-	Visibility  string          `json:"visibility"`
-	Tags        []tagRef        `json:"tags"`
-	Attachments []attachmentDTO `json:"attachments"`
-	Extension   *extensionDTO   `json:"extension"`
-	CreateTime  string          `json:"createTime"`
-}
-
-type tagRef struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-}
-
-type attachmentDTO struct {
-	Position int     `json:"position"`
-	File     fileRef `json:"file"`
-}
-
-type fileRef struct {
-	ID       string          `json:"id"`
-	Label    string          `json:"label"`
-	MimeType string          `json:"mimeType"`
-	Size     model.FlexInt64 `json:"sizeBytes"`
-	URL      string          `json:"externalUrl"`
-}
-
-type extensionDTO struct {
-	Type          string         `json:"type"`
-	SchemaVersion int            `json:"schemaVersion"`
-	Payload       map[string]any `json:"payload"`
-}
-
-type fileDTO struct {
-	ID       string          `json:"id"`
-	Label    string          `json:"label"`
-	MimeType string          `json:"mimeType"`
-	Size     model.FlexInt64 `json:"sizeBytes"`
-}
-
-func (c *Client) GetEcho(ctx context.Context, id string) (*model.Echo, error) {
-	resp, err := c.http.Do(ctx, http.MethodGet, "/api/v1/echoes/"+id, nil, "")
+func (s *Source) GetEcho(ctx context.Context, id string) (*model.Echo, error) {
+	dto, _, err := s.getEchoDTO(ctx, id)
 	if err != nil {
+		if errors.Is(err, errNotFound) {
+			return nil, source.ErrNotFound
+		}
 		return nil, err
-	}
-	defer resp.Body.Close()
-	body, err := httputil.ReadLimited(resp.Body, 8<<20)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, source.ErrNotFound
-	}
-	if resp.StatusCode >= 300 {
-		return nil, httputil.StatusFromResponse(resp, body)
-	}
-	var dto echoDTO
-	if err := json.Unmarshal(body, &dto); err != nil {
-		return nil, fmt.Errorf("decode next echo: %w", err)
-	}
-	if dto.ID == "" {
-		return nil, source.ErrNotFound
 	}
 	if kind := strings.TrimSpace(dto.Kind); kind != "" && kind != model.KindEcho {
 		return nil, source.ErrSkip
@@ -101,17 +33,17 @@ func (c *Client) GetEcho(ctx context.Context, id string) (*model.Echo, error) {
 	if strings.EqualFold(strings.TrimSpace(dto.Status), "draft") {
 		return nil, source.ErrSkip
 	}
-	echo := mapEcho(dto)
+	echo := mapEcho(*dto)
 	return &echo, nil
 }
 
-func (c *Client) DownloadFile(ctx context.Context, att model.Attachment) (string, string, []byte, error) {
+func (s *Source) DownloadFile(ctx context.Context, att model.Attachment) (string, string, []byte, error) {
 	if att.SourceFileID == "" {
 		return "", "", nil, fmt.Errorf("missing source file id")
 	}
 	name, contentType := att.Name, att.ContentType
 	if name == "" || contentType == "" {
-		if meta, err := c.getFile(ctx, att.SourceFileID); err == nil {
+		if meta, err := s.getFile(ctx, att.SourceFileID); err == nil {
 			if name == "" {
 				name = meta.Label
 			}
@@ -120,7 +52,7 @@ func (c *Client) DownloadFile(ctx context.Context, att model.Attachment) (string
 			}
 		}
 	}
-	resp, err := c.http.Do(ctx, http.MethodGet, "/files/"+att.SourceFileID+"/content", nil, "")
+	resp, err := s.http.Do(ctx, http.MethodGet, "/files/"+att.SourceFileID+"/content", nil, "")
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -130,7 +62,7 @@ func (c *Client) DownloadFile(ctx context.Context, att model.Attachment) (string
 		if loc == "" {
 			return "", "", nil, fmt.Errorf("file redirect missing location")
 		}
-		return c.downloadURL(ctx, loc, name, contentType, att.SourceFileID)
+		return s.downloadURL(ctx, loc, name, contentType, att.SourceFileID)
 	}
 	if resp.StatusCode >= 300 {
 		body, _ := httputil.ReadLimited(resp.Body, 1<<20)
@@ -149,32 +81,12 @@ func (c *Client) DownloadFile(ctx context.Context, att model.Attachment) (string
 	return name, contentType, data, nil
 }
 
-func (c *Client) getFile(ctx context.Context, id string) (*fileDTO, error) {
-	resp, err := c.http.Do(ctx, http.MethodGet, "/api/v1/files/"+id, nil, "")
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, err := httputil.ReadLimited(resp.Body, 1<<20)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode >= 300 {
-		return nil, httputil.StatusFromResponse(resp, body)
-	}
-	var dto fileDTO
-	if err := json.Unmarshal(body, &dto); err != nil {
-		return nil, fmt.Errorf("decode next file: %w", err)
-	}
-	return &dto, nil
-}
-
-func (c *Client) downloadURL(ctx context.Context, rawURL, name, contentType, fallback string) (string, string, []byte, error) {
+func (s *Source) downloadURL(ctx context.Context, rawURL, name, contentType, fallback string) (string, string, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", "", nil, err
 	}
-	resp, err := c.http.DoRequest(req)
+	resp, err := s.http.DoRequest(req)
 	if err != nil {
 		return "", "", nil, err
 	}

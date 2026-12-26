@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/Jinvic/ech0-to-next/internal/config"
-	"github.com/Jinvic/ech0-to-next/internal/sink/next"
-	"github.com/Jinvic/ech0-to-next/internal/source/legacy"
+	"github.com/Jinvic/ech0-to-next/internal/legacy"
+	"github.com/Jinvic/ech0-to-next/internal/next"
 )
 
 var (
@@ -27,10 +27,10 @@ type Result struct {
 	NextAudience   string
 }
 
-func Verify(ctx context.Context, direction string, source *legacy.Client, sink *next.Client) (*Result, error) {
+func Verify(ctx context.Context, direction string, legacyClient *legacy.Client, nextClient *next.Client) (*Result, error) {
 	legacyNeed, nextNeed := scopesFor(direction)
 
-	session, err := sink.Session(ctx)
+	session, err := nextClient.Session(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -38,14 +38,14 @@ func Verify(ctx context.Context, direction string, source *legacy.Client, sink *
 		return nil, fmt.Errorf("next token missing scopes: %s", strings.Join(missing, ", "))
 	}
 
-	token, err := source.InspectToken()
+	token, err := legacyClient.InspectToken()
 	if err != nil {
 		return nil, err
 	}
 	if missing := Missing(token.Scopes, legacyNeed); len(missing) > 0 {
 		return nil, fmt.Errorf("legacy token missing scopes: %s", strings.Join(missing, ", "))
 	}
-	if err := source.ProbeAuth(ctx); err != nil {
+	if err := legacyClient.ProbeAuth(ctx); err != nil {
 		return nil, fmt.Errorf("legacy token probe: %w", err)
 	}
 	return &Result{
