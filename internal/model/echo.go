@@ -32,10 +32,7 @@ type Attachment struct {
 	FileID      string
 	Name        string
 	ContentType string
-	Size        int64
 	SortOrder   int
-	URL         string
-	StorageType string
 }
 
 type Extension struct {

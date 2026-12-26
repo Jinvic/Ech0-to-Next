@@ -58,11 +58,9 @@ type attachmentDTO struct {
 }
 
 type fileRef struct {
-	ID       string          `json:"id"`
-	Label    string          `json:"label"`
-	MimeType string          `json:"mimeType"`
-	Size     model.FlexInt64 `json:"sizeBytes"`
-	URL      string          `json:"externalUrl"`
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	MimeType string `json:"mimeType"`
 }
 
 type extensionDTO struct {
@@ -72,10 +70,9 @@ type extensionDTO struct {
 }
 
 type fileDTO struct {
-	ID       string          `json:"id"`
-	Label    string          `json:"label"`
-	MimeType string          `json:"mimeType"`
-	Size     model.FlexInt64 `json:"sizeBytes"`
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	MimeType string `json:"mimeType"`
 }
 
 type SessionInfo struct {

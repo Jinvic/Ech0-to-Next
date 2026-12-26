@@ -62,9 +62,6 @@ func TestNextGetAndDownload(t *testing.T) {
 	if len(echo.Attachments) != 2 || echo.Attachments[0].FileID != "file_a" {
 		t.Fatalf("attachments = %+v", echo.Attachments)
 	}
-	if echo.Attachments[0].Size != 1024 || echo.Attachments[1].Size != 2048 {
-		t.Fatalf("attachment sizes = %+v", echo.Attachments)
-	}
 	if _, err := c.GetEcho(context.Background(), "echo_article"); err != source.ErrSkip {
 		t.Fatalf("article err = %v", err)
 	}

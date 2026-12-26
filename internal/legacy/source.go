@@ -116,10 +116,7 @@ func mapEcho(in legacyEcho) model.Echo {
 			FileID:      fileID,
 			Name:        ef.File.Name,
 			ContentType: ef.File.ContentType,
-			Size:        ef.File.Size,
 			SortOrder:   ef.SortOrder,
-			URL:         ef.File.URL,
-			StorageType: ef.File.StorageType,
 		})
 	}
 	sort.SliceStable(out.Attachments, func(i, j int) bool {

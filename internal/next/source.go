@@ -126,9 +126,7 @@ func mapEcho(in echoDTO) model.Echo {
 			FileID:      item.File.ID,
 			Name:        item.File.Label,
 			ContentType: item.File.MimeType,
-			Size:        item.File.Size.Int64(),
 			SortOrder:   item.Position,
-			URL:         item.File.URL,
 		})
 	}
 	sort.SliceStable(out.Attachments, func(i, j int) bool {
