@@ -387,33 +387,35 @@ func (e *Engine) deleteEchoMap(ctx context.Context, originEchoID string) error {
 }
 
 func (e *Engine) originEchoID(mapping *store.EchoMap) string {
-	if e.reverse() {
-		return mapping.NextEchoID
-	}
-	return mapping.LegacyEchoID
+	origin, _ := e.echoIDs(mapping)
+	return origin
 }
 
 func (e *Engine) targetEchoID(mapping *store.EchoMap) string {
+	_, target := e.echoIDs(mapping)
+	return target
+}
+
+func (e *Engine) echoIDs(mapping *store.EchoMap) (origin, target string) {
 	if e.reverse() {
-		return mapping.LegacyEchoID
+		return mapping.NextEchoID, mapping.LegacyEchoID
 	}
-	return mapping.NextEchoID
+	return mapping.LegacyEchoID, mapping.NextEchoID
 }
 
 func (e *Engine) putEchoMap(ctx context.Context, originEchoID string, target *sink.TargetEcho, hash string, createdAt int64) error {
-	mapping := store.EchoMap{ContentHash: hash}
+	mapping := store.EchoMap{
+		ContentHash:     hash,
+		LegacyCreatedAt: createdAt,
+		NextCreatedAt:   createdAt,
+	}
 	if e.reverse() {
 		mapping.LegacyEchoID = target.ID
 		mapping.NextEchoID = originEchoID
-		mapping.NextVersion = 0
-		mapping.LegacyCreatedAt = createdAt
-		mapping.NextCreatedAt = createdAt
 	} else {
 		mapping.LegacyEchoID = originEchoID
 		mapping.NextEchoID = target.ID
 		mapping.NextVersion = target.Version
-		mapping.LegacyCreatedAt = createdAt
-		mapping.NextCreatedAt = createdAt
 	}
 	return e.Store.PutEchoMap(ctx, mapping)
 }
@@ -433,10 +435,12 @@ func (e *Engine) targetFileID(mapped *store.FileMap) string {
 }
 
 func (e *Engine) putFileMap(ctx context.Context, originFileID, targetFileID string) error {
+	mapped := store.FileMap{LegacyFileID: originFileID, NextFileID: targetFileID}
 	if e.reverse() {
-		return e.Store.PutFileMap(ctx, store.FileMap{LegacyFileID: targetFileID, NextFileID: originFileID})
+		mapped.LegacyFileID = targetFileID
+		mapped.NextFileID = originFileID
 	}
-	return e.Store.PutFileMap(ctx, store.FileMap{LegacyFileID: originFileID, NextFileID: targetFileID})
+	return e.Store.PutFileMap(ctx, mapped)
 }
 
 func (e *Engine) log() *slog.Logger {
