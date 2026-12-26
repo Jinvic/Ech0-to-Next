@@ -29,4 +29,5 @@ type Sink interface {
 	EnsureTag(ctx context.Context, label string) (string, error)
 	UploadFile(ctx context.Context, name, contentType string, data []byte) (string, error)
 	FileExists(ctx context.Context, id string) (bool, error)
+	FileMatches(ctx context.Context, id, name, contentType string) (bool, error)
 }

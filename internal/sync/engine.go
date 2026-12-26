@@ -277,15 +277,9 @@ func (e *Engine) prepareRefs(ctx context.Context, echo model.Echo) ([]string, []
 }
 
 func (e *Engine) fileReusable(ctx context.Context, id string, att model.Attachment) (bool, error) {
-	matcher, ok := e.Sink.(interface {
-		FileMatches(context.Context, string, string, string) (bool, error)
-	})
-	if !ok {
-		return true, nil
-	}
 	var match bool
 	err := withRetry(ctx, func() error {
-		got, err := matcher.FileMatches(ctx, id, att.Name, att.ContentType)
+		got, err := e.Sink.FileMatches(ctx, id, att.Name, att.ContentType)
 		match = got
 		return err
 	})

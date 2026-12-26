@@ -304,6 +304,10 @@ func (s *Sink) FileExists(ctx context.Context, id string) (bool, error) {
 	return true, nil
 }
 
+func (s *Sink) FileMatches(context.Context, string, string, string) (bool, error) {
+	return true, nil
+}
+
 func toDTO(in sink.WriteInput) writeEchoDTO {
 	layout := strings.TrimSpace(in.Echo.Layout)
 	if layout == "" {

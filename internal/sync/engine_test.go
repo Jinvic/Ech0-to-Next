@@ -177,6 +177,10 @@ func (f *fakeSink) UploadFile(_ context.Context, name, _ string, _ []byte) (stri
 	return id, nil
 }
 
+func (f *fakeSink) FileMatches(context.Context, string, string, string) (bool, error) {
+	return true, nil
+}
+
 func (f *fakeSink) FileExists(_ context.Context, id string) (bool, error) {
 	if err := f.maybeRate(); err != nil {
 		return false, err
