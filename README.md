@@ -65,6 +65,29 @@ go run ./cmd/ech0-to-next -config config.yaml
 
 支持 `direction: legacy_to_next` 与 `direction: next_to_legacy`。
 
+## Docker
+
+镜像：[`jinvic/e2en`](https://hub.docker.com/r/jinvic/e2en)
+
+```bash
+cp config.example.yaml config.yaml
+# 编辑 config.yaml，并导出 token / webhook secret
+
+docker compose up -d
+
+# 或
+docker run --rm -p 8787:8787 \
+  -v "$PWD/config.yaml:/app/config.yaml:ro" \
+  -v "$PWD/data:/app/data" \
+  -e LEGACY_TOKEN \
+  -e LEGACY_WEBHOOK_SECRET \
+  -e NEXT_TOKEN \
+  -e NEXT_WEBHOOK_SECRET \
+  jinvic/e2en:latest
+```
+
+容器内默认读 `/app/config.yaml`，数据库写到 `/app/data`。`./data` 需要能被容器内非 root 用户写入。
+
 ## 测试
 
 ```bash
@@ -73,7 +96,10 @@ go test ./...
 
 ## 发布
 
-推送 git 标签（如 `0.4.0` 或 `v0.4.0`）会触发 GitHub Actions：交叉编译二进制并创建 GitHub Release。Release 说明取自 [`CHANGELOG.md`](CHANGELOG.md) 中对应版本小节（如 `## [0.4.0]`）。
+推送 git 标签（如 `0.4.0` 或 `v0.4.0`）会触发 GitHub Actions：
+
+1. 构建并推送多架构镜像（`linux/amd64`、`linux/arm64`）到 Docker Hub。需仓库 Secrets：`DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`。
+2. 交叉编译二进制并创建 GitHub Release。Release 说明取自 [`CHANGELOG.md`](CHANGELOG.md) 中对应版本小节（如 `## [0.4.0]`）。
 
 ```bash
 # 1. 更新本版本的 CHANGELOG.md

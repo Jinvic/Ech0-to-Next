@@ -1,0 +1,15 @@
+services:
+  e2en:
+    image: jinvic/e2en:latest
+    container_name: e2en
+    ports:
+      - "8787:8787"
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./data:/app/data
+    environment:
+      LEGACY_TOKEN: ${LEGACY_TOKEN:-}
+      LEGACY_WEBHOOK_SECRET: ${LEGACY_WEBHOOK_SECRET:-}
+      NEXT_TOKEN: ${NEXT_TOKEN:-}
+      NEXT_WEBHOOK_SECRET: ${NEXT_WEBHOOK_SECRET:-}
+    restart: unless-stopped

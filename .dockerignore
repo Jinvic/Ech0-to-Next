@@ -1,0 +1,12 @@
+.git
+.github
+bin
+data
+dist
+**/*_test.go
+config.yaml
+*.md
+.cursor
+.idea
+.vscode
+agent-transcripts

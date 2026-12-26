@@ -11,12 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 新增
 
 - GitHub Actions：推送与 Pull Request 运行测试；推送版本标签时交叉编译二进制并创建 GitHub Release
+- Docker 镜像 `jinvic/e2en`，含 Dockerfile 与 docker-compose.yml；推送版本标签时发布 `linux/amd64`、`linux/arm64`
 
 ---
 
 ### Added
 
 - GitHub Actions: run tests on push and pull request; cross-compile binaries and create a GitHub Release on version tags
+- Docker image `jinvic/e2en`, with Dockerfile and docker-compose.yml; version tags publish `linux/amd64` and `linux/arm64`
 
 ## [0.3.0] - 2026-12-26
 
