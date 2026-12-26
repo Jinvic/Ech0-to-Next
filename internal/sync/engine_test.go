@@ -480,3 +480,67 @@ func TestConflictRetriesWithFreshVersion(t *testing.T) {
 		t.Fatalf("updates = %d", dst.updates)
 	}
 }
+
+type matchingSink struct {
+	*fakeSink
+	match bool
+}
+
+func (s matchingSink) FileMatches(context.Context, string, string, string) (bool, error) {
+	return s.match, nil
+}
+
+func TestReverseReuploadsMismatchedLegacyFile(t *testing.T) {
+	started := time.Unix(100, 0).UTC()
+	src := &fakeSource{
+		echoes: map[string]model.Echo{
+			"echo_abc": {
+				ID:        "echo_abc",
+				Content:   "pic",
+				CreatedAt: 200,
+				Attachments: []model.Attachment{
+					{SourceFileID: "file_next", Name: "a.jpg", ContentType: "image/jpeg", SortOrder: 0},
+				},
+			},
+		},
+		files: map[string][]byte{"file_next": []byte("jpeg")},
+	}
+	dst := matchingSink{fakeSink: newFakeSink(), match: false}
+	dst.echoes["legacy-1"] = sink.TargetEcho{ID: "legacy-1"}
+	dst.files["legacy-file"] = true
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	if _, err := st.EnsureStarted(ctx, store.DirectionNextToLegacy, started); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutEchoMap(ctx, store.EchoMap{
+		LegacyEchoID: "legacy-1", NextEchoID: "echo_abc", ContentHash: "old", LegacyCreatedAt: 200, NextCreatedAt: 200,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutFileMap(ctx, store.FileMap{LegacyFileID: "legacy-file", NextFileID: "file_next"}); err != nil {
+		t.Fatal(err)
+	}
+	engine := &Engine{
+		Source:       src,
+		Sink:         dst,
+		Store:        st,
+		StartedAt:    started,
+		Direction:    store.DirectionNextToLegacy,
+		ProbeCapsule: false,
+	}
+	if err := engine.Upsert(ctx, "echo_abc"); err != nil {
+		t.Fatal(err)
+	}
+	if dst.nextFile != 1 {
+		t.Fatalf("uploads = %d", dst.nextFile)
+	}
+	mapped, err := st.GetFileMapByNext(ctx, "file_next")
+	if err != nil || mapped == nil || mapped.LegacyFileID == "legacy-file" {
+		t.Fatalf("file map = %+v err=%v", mapped, err)
+	}
+}

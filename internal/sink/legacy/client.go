@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"path/filepath"
 	"strings"
 
 	"github.com/Jinvic/ech0-to-next/internal/httputil"
@@ -60,7 +61,10 @@ type extensionDTO struct {
 }
 
 type fileDTO struct {
-	ID string `json:"id"`
+	ID          string `json:"id"`
+	Category    string `json:"category"`
+	ContentType string `json:"content_type"`
+	Name        string `json:"name"`
 }
 
 func (c *Client) GetEcho(ctx context.Context, id string) (*sink.TargetEcho, error) {
@@ -194,6 +198,9 @@ func (c *Client) UploadFile(ctx context.Context, name, contentType string, data 
 	if _, err := part.Write(data); err != nil {
 		return "", err
 	}
+	if err := w.WriteField("category", legacyUploadCategory(name, contentType)); err != nil {
+		return "", err
+	}
 	if err := w.Close(); err != nil {
 		return "", err
 	}
@@ -223,35 +230,99 @@ func (c *Client) UploadFile(ctx context.Context, name, contentType string, data 
 }
 
 func (c *Client) FileExists(ctx context.Context, id string) (bool, error) {
-	resp, err := c.http.Do(ctx, http.MethodGet, "/api/file/"+id, nil, "")
+	file, err := c.getFile(ctx, id)
 	if err != nil {
 		return false, err
+	}
+	return file != nil, nil
+}
+
+// FileMatches reports whether an existing legacy file can be reused for the
+// given attachment. Files uploaded without category were stored as "file" and
+// are invisible to the legacy timeline, so they must be uploaded again.
+func (c *Client) FileMatches(ctx context.Context, id, name, contentType string) (bool, error) {
+	file, err := c.getFile(ctx, id)
+	if err != nil || file == nil {
+		return false, err
+	}
+	want := legacyUploadCategory(name, contentType)
+	got := strings.ToLower(strings.TrimSpace(file.Category))
+	if got == "" {
+		got = "file"
+	}
+	return got == want, nil
+}
+
+func (c *Client) getFile(ctx context.Context, id string) (*fileDTO, error) {
+	resp, err := c.http.Do(ctx, http.MethodGet, "/api/file/"+id, nil, "")
+	if err != nil {
+		return nil, err
 	}
 	defer resp.Body.Close()
 	body, err := httputil.ReadLimited(resp.Body, 1<<20)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if resp.StatusCode == http.StatusNotFound {
-		return false, nil
+		return nil, nil
 	}
 	var env resultEnvelope[fileDTO]
 	if err := json.Unmarshal(body, &env); err != nil {
 		if resp.StatusCode >= 300 {
-			return false, httputil.StatusFromResponse(resp, body)
+			return nil, httputil.StatusFromResponse(resp, body)
 		}
-		return false, fmt.Errorf("decode file: %w", err)
+		return nil, fmt.Errorf("decode file: %w", err)
 	}
 	if env.Code != 1 {
 		if looksNotFound(env.Message) {
-			return false, nil
+			return nil, nil
 		}
 		if resp.StatusCode >= 300 {
-			return false, httputil.StatusFromResponse(resp, body)
+			return nil, httputil.StatusFromResponse(resp, body)
 		}
-		return false, fmt.Errorf("legacy get file: %s", env.Message)
+		return nil, fmt.Errorf("legacy get file: %s", env.Message)
 	}
-	return env.Data.ID != "" || id != "", nil
+	if env.Data.ID == "" && id == "" {
+		return nil, nil
+	}
+	file := env.Data
+	if file.ID == "" {
+		file.ID = id
+	}
+	return &file, nil
+}
+
+func legacyUploadCategory(name, contentType string) string {
+	ct := strings.ToLower(strings.TrimSpace(contentType))
+	if i := strings.Index(ct, ";"); i >= 0 {
+		ct = strings.TrimSpace(ct[:i])
+	}
+	switch {
+	case strings.HasPrefix(ct, "image/"):
+		return "image"
+	case strings.HasPrefix(ct, "video/"):
+		return "video"
+	case strings.HasPrefix(ct, "audio/"):
+		return "audio"
+	case ct == "application/pdf":
+		return "pdf"
+	case ct == "text/markdown" || ct == "text/x-markdown":
+		return "markdown"
+	}
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif":
+		return "image"
+	case ".mp4":
+		return "video"
+	case ".mp3", ".flac", ".wav", ".m4a", ".ogg":
+		return "audio"
+	case ".pdf":
+		return "pdf"
+	case ".md", ".markdown":
+		return "markdown"
+	default:
+		return "file"
+	}
 }
 
 func toDTO(id string, in sink.WriteInput) echoDTO {

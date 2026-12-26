@@ -276,6 +276,22 @@ func (e *Engine) prepareRefs(ctx context.Context, echo model.Echo) ([]string, []
 	return tagIDs, fileIDs, nil
 }
 
+func (e *Engine) fileReusable(ctx context.Context, id string, att model.Attachment) (bool, error) {
+	matcher, ok := e.Sink.(interface {
+		FileMatches(context.Context, string, string, string) (bool, error)
+	})
+	if !ok {
+		return true, nil
+	}
+	var match bool
+	err := withRetry(ctx, func() error {
+		got, err := matcher.FileMatches(ctx, id, att.Name, att.ContentType)
+		match = got
+		return err
+	})
+	return match, err
+}
+
 func (e *Engine) ensureFile(ctx context.Context, att model.Attachment) (string, error) {
 	if att.SourceFileID == "" {
 		return "", fmt.Errorf("attachment missing source file id")
@@ -296,7 +312,13 @@ func (e *Engine) ensureFile(ctx context.Context, att model.Attachment) (string, 
 			return "", err
 		}
 		if exists {
-			return targetFileID, nil
+			ok, err := e.fileReusable(ctx, targetFileID, att)
+			if err != nil {
+				return "", err
+			}
+			if ok {
+				return targetFileID, nil
+			}
 		}
 	}
 
@@ -312,10 +334,16 @@ func (e *Engine) ensureFile(ctx context.Context, att model.Attachment) (string, 
 			return "", err
 		}
 		if exists {
-			if err := e.Store.PutFileMap(ctx, store.FileMap{LegacyFileID: att.SourceFileID, NextFileID: capsuleID}); err != nil {
+			ok, err := e.fileReusable(ctx, capsuleID, att)
+			if err != nil {
 				return "", err
 			}
-			return capsuleID, nil
+			if ok {
+				if err := e.Store.PutFileMap(ctx, store.FileMap{LegacyFileID: att.SourceFileID, NextFileID: capsuleID}); err != nil {
+					return "", err
+				}
+				return capsuleID, nil
+			}
 		}
 	}
 
