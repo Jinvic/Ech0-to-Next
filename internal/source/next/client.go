@@ -52,11 +52,11 @@ type attachmentDTO struct {
 }
 
 type fileRef struct {
-	ID       string `json:"id"`
-	Label    string `json:"label"`
-	MimeType string `json:"mimeType"`
-	Size     int64  `json:"sizeBytes"`
-	URL      string `json:"externalUrl"`
+	ID       string          `json:"id"`
+	Label    string          `json:"label"`
+	MimeType string          `json:"mimeType"`
+	Size     model.FlexInt64 `json:"sizeBytes"`
+	URL      string          `json:"externalUrl"`
 }
 
 type extensionDTO struct {
@@ -66,10 +66,10 @@ type extensionDTO struct {
 }
 
 type fileDTO struct {
-	ID       string `json:"id"`
-	Label    string `json:"label"`
-	MimeType string `json:"mimeType"`
-	Size     int64  `json:"sizeBytes"`
+	ID       string          `json:"id"`
+	Label    string          `json:"label"`
+	MimeType string          `json:"mimeType"`
+	Size     model.FlexInt64 `json:"sizeBytes"`
 }
 
 func (c *Client) GetEcho(ctx context.Context, id string) (*model.Echo, error) {
@@ -214,7 +214,7 @@ func mapEcho(in echoDTO) model.Echo {
 			SourceFileID: item.File.ID,
 			Name:         item.File.Label,
 			ContentType:  item.File.MimeType,
-			Size:         item.File.Size,
+			Size:         item.File.Size.Int64(),
 			SortOrder:    item.Position,
 			URL:          item.File.URL,
 		})

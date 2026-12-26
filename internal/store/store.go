@@ -395,9 +395,25 @@ UPDATE jobs SET status = ?, last_error = ?, updated_at = ? WHERE id = ?`,
 
 func (s *Store) RequeueFailed(ctx context.Context, maxAttempts int) error {
 	_, err := s.db.ExecContext(ctx, `
-UPDATE jobs SET status = ?, updated_at = ?
-WHERE status = ? AND attempts < ? AND direction = ?`,
-		JobPending, time.Now().UTC().Unix(), JobFailed, maxAttempts, s.direction)
+UPDATE jobs
+SET status = ?, updated_at = ?
+WHERE id IN (
+  SELECT id FROM (
+    SELECT MAX(id) AS id
+    FROM jobs
+    WHERE status = ? AND attempts < ? AND direction = ?
+      AND NOT EXISTS (
+        SELECT 1 FROM jobs AS active
+        WHERE active.direction = jobs.direction
+          AND active.origin_echo_id = jobs.origin_echo_id
+          AND active.status IN (?, ?)
+      )
+    GROUP BY origin_echo_id
+  )
+)`,
+		JobPending, time.Now().UTC().Unix(),
+		JobFailed, maxAttempts, s.direction,
+		JobPending, JobRunning)
 	return err
 }
 

@@ -107,6 +107,96 @@ func TestDirectionSwitchKeepsStartedAtAndDropsJobs(t *testing.T) {
 	}
 }
 
+func TestRequeueFailedCoalescesDuplicateJobs(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	ctx := context.Background()
+	if _, err := s.EnsureStarted(ctx, DirectionNextToLegacy, time.Unix(100, 0).UTC()); err != nil {
+		t.Fatal(err)
+	}
+
+	failOnce := func() {
+		t.Helper()
+		if err := s.Enqueue(ctx, JobUpsert, "echo_abc"); err != nil {
+			t.Fatal(err)
+		}
+		job, err := s.ClaimJob(ctx)
+		if err != nil || job == nil {
+			t.Fatalf("claim: %+v %v", job, err)
+		}
+		if err := s.FinishJob(ctx, job.ID, JobFailed, "decode next echo"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	failOnce()
+	failOnce()
+
+	if err := s.RequeueFailed(ctx, 8); err != nil {
+		t.Fatal(err)
+	}
+	job, err := s.ClaimJob(ctx)
+	if err != nil || job == nil {
+		t.Fatalf("requeued claim: %+v %v", job, err)
+	}
+	if job.OriginEchoID != "echo_abc" {
+		t.Fatalf("requeued job = %+v", job)
+	}
+	extra, err := s.ClaimJob(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if extra != nil {
+		t.Fatalf("expected one pending job, got %+v", extra)
+	}
+}
+
+func TestRequeueFailedSkipsWhenPendingExists(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	ctx := context.Background()
+	if _, err := s.EnsureStarted(ctx, DirectionNextToLegacy, time.Unix(100, 0).UTC()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.Enqueue(ctx, JobUpsert, "echo_abc"); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := s.ClaimJob(ctx)
+	if err != nil || failed == nil {
+		t.Fatalf("claim: %+v %v", failed, err)
+	}
+	if err := s.FinishJob(ctx, failed.ID, JobFailed, "decode next echo"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Enqueue(ctx, JobUpsert, "echo_abc"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.RequeueFailed(ctx, 8); err != nil {
+		t.Fatal(err)
+	}
+	job, err := s.ClaimJob(ctx)
+	if err != nil || job == nil {
+		t.Fatalf("pending claim: %+v %v", job, err)
+	}
+	if job.ID == failed.ID {
+		t.Fatalf("failed job should stay failed while pending exists, got %+v", job)
+	}
+	extra, err := s.ClaimJob(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if extra != nil {
+		t.Fatalf("expected one pending job, got %+v", extra)
+	}
+}
+
 func TestOpenRejectsLegacySchema(t *testing.T) {
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite", filepath.Join(dir, "sync.db"))

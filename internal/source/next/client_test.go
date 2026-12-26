@@ -24,8 +24,8 @@ func TestNextGetAndDownload(t *testing.T) {
 			"createTime": "2026-01-02T03:04:05Z",
 			"tags":       []map[string]string{{"id": "tag_1", "label": "daily"}},
 			"attachments": []map[string]any{
-				{"position": 1, "file": map[string]any{"id": "file_b", "label": "b.png", "mimeType": "image/png"}},
-				{"position": 0, "file": map[string]any{"id": "file_a", "label": "a.png", "mimeType": "image/png"}},
+				{"position": 1, "file": map[string]any{"id": "file_b", "label": "b.png", "mimeType": "image/png", "sizeBytes": "2048"}},
+				{"position": 0, "file": map[string]any{"id": "file_a", "label": "a.png", "mimeType": "image/png", "sizeBytes": 1024}},
 			},
 			"extension": map[string]any{"type": "music", "schemaVersion": 1, "payload": map[string]any{"url": "https://m.example"}},
 		})
@@ -35,6 +35,11 @@ func TestNextGetAndDownload(t *testing.T) {
 	})
 	mux.HandleFunc("GET /api/v1/echoes/missing", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
+	})
+	mux.HandleFunc("GET /api/v1/files/file_a", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "file_a", "label": "a.png", "mimeType": "image/png", "sizeBytes": "1024",
+		})
 	})
 	mux.HandleFunc("GET /files/file_a/content", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
@@ -57,6 +62,9 @@ func TestNextGetAndDownload(t *testing.T) {
 	if len(echo.Attachments) != 2 || echo.Attachments[0].SourceFileID != "file_a" {
 		t.Fatalf("attachments = %+v", echo.Attachments)
 	}
+	if echo.Attachments[0].Size != 1024 || echo.Attachments[1].Size != 2048 {
+		t.Fatalf("attachment sizes = %+v", echo.Attachments)
+	}
 	if _, err := c.GetEcho(context.Background(), "echo_article"); err != source.ErrSkip {
 		t.Fatalf("article err = %v", err)
 	}
@@ -69,5 +77,12 @@ func TestNextGetAndDownload(t *testing.T) {
 	}
 	if name != "a.png" || ct != "image/png" || string(data) != "png-bytes" {
 		t.Fatalf("download %s %s %s", name, ct, data)
+	}
+	name, ct, data, err = c.DownloadFile(context.Background(), model.Attachment{SourceFileID: "file_a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "a.png" || ct != "image/png" || string(data) != "png-bytes" {
+		t.Fatalf("download from metadata %s %s %s", name, ct, data)
 	}
 }

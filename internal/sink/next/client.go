@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -38,38 +37,6 @@ func (c *Client) SetLogger(log *slog.Logger) {
 	c.http.Log = log
 }
 
-type flexInt64 int64
-
-func (v *flexInt64) UnmarshalJSON(b []byte) error {
-	b = bytes.TrimSpace(b)
-	if len(b) == 0 || string(b) == "null" {
-		*v = 0
-		return nil
-	}
-	if b[0] == '"' {
-		var s string
-		if err := json.Unmarshal(b, &s); err != nil {
-			return err
-		}
-		if s == "" {
-			*v = 0
-			return nil
-		}
-		n, err := strconv.ParseInt(s, 10, 64)
-		if err != nil {
-			return err
-		}
-		*v = flexInt64(n)
-		return nil
-	}
-	var n int64
-	if err := json.Unmarshal(b, &n); err != nil {
-		return err
-	}
-	*v = flexInt64(n)
-	return nil
-}
-
 type echoDTO struct {
 	ID          string          `json:"id,omitempty"`
 	Kind        string          `json:"kind,omitempty"`
@@ -80,7 +47,7 @@ type echoDTO struct {
 	Attachments []attachmentDTO `json:"attachments,omitempty"`
 	Extension   *extensionDTO   `json:"extension,omitempty"`
 	CreateTime  string          `json:"createTime,omitempty"`
-	Version     flexInt64       `json:"version,omitempty"`
+	Version     model.FlexInt64 `json:"version,omitempty"`
 }
 
 type tagRef struct {
@@ -174,7 +141,7 @@ func (c *Client) GetEcho(ctx context.Context, id string) (*sink.TargetEcho, erro
 	if err != nil {
 		return nil, err
 	}
-	return &sink.TargetEcho{ID: dto.ID, Version: int64(dto.Version)}, nil
+	return &sink.TargetEcho{ID: dto.ID, Version: dto.Version.Int64()}, nil
 }
 
 func (c *Client) getEchoDTO(ctx context.Context, id string) (*echoDTO, error) {
@@ -214,7 +181,7 @@ func (c *Client) CreateEcho(ctx context.Context, in sink.WriteInput) (*sink.Targ
 func (c *Client) UpdateEcho(ctx context.Context, id string, version int64, in sink.WriteInput) (*sink.TargetEcho, error) {
 	dto := toDTO(in)
 	dto.Kind = ""
-	dto.Version = flexInt64(version)
+	dto.Version = model.FlexInt64(version)
 	path := "/api/v1/echoes/" + id + "?updateMask=" + url.QueryEscape(echoUpdateMask)
 	return c.writeEcho(ctx, http.MethodPatch, path, dto)
 }
@@ -243,7 +210,7 @@ func (c *Client) writeEcho(ctx context.Context, method, path string, dto echoDTO
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, fmt.Errorf("decode next write: %w", err)
 	}
-	return &sink.TargetEcho{ID: out.ID, Version: int64(out.Version)}, nil
+	return &sink.TargetEcho{ID: out.ID, Version: out.Version.Int64()}, nil
 }
 
 func (c *Client) DeleteEcho(ctx context.Context, id string) error {
