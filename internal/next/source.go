@@ -20,7 +20,7 @@ type Source struct {
 }
 
 func (s *Source) GetEcho(ctx context.Context, id string) (*model.Echo, error) {
-	dto, _, err := s.getEchoDTO(ctx, id)
+	dto, err := s.getEchoDTO(ctx, id)
 	if err != nil {
 		if errors.Is(err, errNotFound) {
 			return nil, source.ErrNotFound

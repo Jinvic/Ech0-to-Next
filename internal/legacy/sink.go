@@ -47,7 +47,7 @@ type extensionDTO struct {
 }
 
 func (s *Sink) GetEcho(ctx context.Context, id string) (*sink.TargetEcho, error) {
-	got, _, err := s.getEcho(ctx, id)
+	got, err := s.getEcho(ctx, id)
 	if err != nil {
 		if errors.Is(err, errNotFound) {
 			return nil, sink.ErrNotFound

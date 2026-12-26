@@ -143,37 +143,37 @@ func decodeAccessToken(token string) (*accessClaims, error) {
 	return &claims, nil
 }
 
-func (c *Client) getEcho(ctx context.Context, id string) (*legacyEcho, int, error) {
+func (c *Client) getEcho(ctx context.Context, id string) (*legacyEcho, error) {
 	resp, err := c.http.Do(ctx, http.MethodGet, "/api/echo/"+id, nil, "")
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	body, err := httputil.ReadLimited(resp.Body, 8<<20)
 	if err != nil {
-		return nil, resp.StatusCode, err
+		return nil, err
 	}
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, resp.StatusCode, errNotFound
+		return nil, errNotFound
 	}
 	var env resultEnvelope[legacyEcho]
 	if err := json.Unmarshal(body, &env); err != nil {
 		if resp.StatusCode >= 300 {
-			return nil, resp.StatusCode, httputil.StatusFromResponse(resp, body)
+			return nil, httputil.StatusFromResponse(resp, body)
 		}
-		return nil, resp.StatusCode, fmt.Errorf("decode echo: %w", err)
+		return nil, fmt.Errorf("decode echo: %w", err)
 	}
 	if env.Code != 1 {
 		if looksNotFound(env.Message) || resp.StatusCode == http.StatusNotFound {
-			return nil, resp.StatusCode, errNotFound
+			return nil, errNotFound
 		}
-		return nil, resp.StatusCode, fmt.Errorf("legacy get echo: %s", env.Message)
+		return nil, fmt.Errorf("legacy get echo: %s", env.Message)
 	}
 	if env.Data.ID == "" {
-		return nil, resp.StatusCode, errNotFound
+		return nil, errNotFound
 	}
 	echo := env.Data
-	return &echo, resp.StatusCode, nil
+	return &echo, nil
 }
 
 func (c *Client) getFile(ctx context.Context, id string) (*fileDTO, error) {

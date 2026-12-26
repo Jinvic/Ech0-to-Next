@@ -144,30 +144,30 @@ func (c *Client) Session(ctx context.Context) (*SessionInfo, error) {
 	}, nil
 }
 
-func (c *Client) getEchoDTO(ctx context.Context, id string) (*echoDTO, int, error) {
+func (c *Client) getEchoDTO(ctx context.Context, id string) (*echoDTO, error) {
 	resp, err := c.http.Do(ctx, http.MethodGet, "/api/v1/echoes/"+id, nil, "")
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	body, err := httputil.ReadLimited(resp.Body, 8<<20)
 	if err != nil {
-		return nil, resp.StatusCode, err
+		return nil, err
 	}
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, resp.StatusCode, errNotFound
+		return nil, errNotFound
 	}
 	if resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, httputil.StatusFromResponse(resp, body)
+		return nil, httputil.StatusFromResponse(resp, body)
 	}
 	var dto echoDTO
 	if err := json.Unmarshal(body, &dto); err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("decode next echo: %w", err)
+		return nil, fmt.Errorf("decode next echo: %w", err)
 	}
 	if dto.ID == "" {
-		return nil, resp.StatusCode, errNotFound
+		return nil, errNotFound
 	}
-	return &dto, resp.StatusCode, nil
+	return &dto, nil
 }
 
 func (c *Client) getFile(ctx context.Context, id string) (*fileDTO, error) {

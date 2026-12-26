@@ -85,7 +85,7 @@ type storageMount struct {
 }
 
 func (s *Sink) GetEcho(ctx context.Context, id string) (*sink.TargetEcho, error) {
-	dto, _, err := s.getEchoDTO(ctx, id)
+	dto, err := s.getEchoDTO(ctx, id)
 	if err != nil {
 		if errors.Is(err, errNotFound) {
 			return nil, sink.ErrNotFound

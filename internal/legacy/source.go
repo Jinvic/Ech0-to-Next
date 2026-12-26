@@ -19,7 +19,7 @@ type Source struct {
 }
 
 func (s *Source) GetEcho(ctx context.Context, id string) (*model.Echo, error) {
-	got, _, err := s.getEcho(ctx, id)
+	got, err := s.getEcho(ctx, id)
 	if err != nil {
 		if errors.Is(err, errNotFound) {
 			return nil, source.ErrNotFound
