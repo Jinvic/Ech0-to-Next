@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -21,18 +22,29 @@ import (
 	nextsrc "github.com/Jinvic/ech0-to-next/internal/source/next"
 	"github.com/Jinvic/ech0-to-next/internal/store"
 	syncer "github.com/Jinvic/ech0-to-next/internal/sync"
+	"github.com/Jinvic/ech0-to-next/internal/version"
 )
 
 func main() {
 	configPath := flag.String("config", "config.yaml", "path to config file")
+	showVersion := flag.Bool("version", false, "print version and exit")
+	showVersionShort := flag.Bool("v", false, "print version and exit")
 	flag.Parse()
+	if *showVersion || *showVersionShort {
+		fmt.Println(version.Version)
+		return
+	}
+
+	log := newLogger("info")
+	slog.SetDefault(log)
+	log.Info("starting", "version", version.Version)
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		slog.Error("load config", "err", err)
+		log.Error("load config", "err", err)
 		os.Exit(1)
 	}
-	log := newLogger(cfg.LogLevel)
+	log = newLogger(cfg.LogLevel)
 	slog.SetDefault(log)
 
 	st, err := store.Open(cfg.DataDir)
