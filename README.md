@@ -70,3 +70,16 @@ go run ./cmd/ech0-to-next -config config.yaml
 ```bash
 go test ./...
 ```
+
+## 发布
+
+推送 git 标签（如 `0.4.0` 或 `v0.4.0`）会触发 GitHub Actions：交叉编译二进制并创建 GitHub Release。Release 说明取自 [`CHANGELOG.md`](CHANGELOG.md) 中对应版本小节（如 `## [0.4.0]`）。
+
+```bash
+# 1. 更新本版本的 CHANGELOG.md
+# 2. 提交后：
+git tag 0.4.0
+git push origin 0.4.0
+```
+
+二进制命名形如 `e2en_<version>_<os>_<arch>.tar.gz`（Windows 为 `.zip`）。
