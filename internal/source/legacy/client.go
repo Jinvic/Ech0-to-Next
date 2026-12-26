@@ -61,6 +61,35 @@ func (c *Client) InspectToken() (*TokenInfo, error) {
 	return &TokenInfo{Username: claims.Username, Scopes: claims.Scopes}, nil
 }
 
+func (c *Client) Version(ctx context.Context) (string, error) {
+	resp, err := c.http.Do(ctx, http.MethodGet, "/api/hello", nil, "")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	body, err := httputil.ReadLimited(resp.Body, 1<<20)
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode >= 300 {
+		return "", httputil.StatusFromResponse(resp, body)
+	}
+	var env resultEnvelope[struct {
+		Version string `json:"version"`
+	}]
+	if err := json.Unmarshal(body, &env); err != nil {
+		return "", fmt.Errorf("decode legacy hello: %w", err)
+	}
+	if env.Code != 1 {
+		return "", fmt.Errorf("legacy hello: %s", env.Message)
+	}
+	version := strings.TrimSpace(env.Data.Version)
+	if version == "" {
+		return "", fmt.Errorf("legacy hello missing version")
+	}
+	return version, nil
+}
+
 func (c *Client) ProbeAuth(ctx context.Context) error {
 	resp, err := c.http.Do(ctx, http.MethodGet, "/api/files?page=1&pageSize=1", nil, "")
 	if err != nil {

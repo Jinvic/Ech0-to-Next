@@ -73,6 +73,23 @@ func TestNextClientCreateAndUpload(t *testing.T) {
 	}
 }
 
+func TestNextClientVersion(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/instance", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"releaseVersion": "1.0.0-rc.1"})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	got, err := New(srv.URL, "").Version(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "1.0.0-rc.1" {
+		t.Fatalf("version = %q", got)
+	}
+}
+
 func TestNextClientSession(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/auth/session", func(w http.ResponseWriter, r *http.Request) {

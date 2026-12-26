@@ -77,6 +77,10 @@ func main() {
 		"next_user", checked.NextUsername,
 		"next_audience", checked.NextAudience,
 	)
+	log.Info("instance versions",
+		"legacy", lookupVersion(log, "legacy", func() (string, error) { return legacyClient.Version(ctx) }),
+		"next", lookupVersion(log, "next", func() (string, error) { return nextClient.Version(ctx) }),
+	)
 
 	var src source.Source
 	var dst sink.Sink
@@ -129,6 +133,15 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+}
+
+func lookupVersion(log *slog.Logger, name string, fetch func() (string, error)) string {
+	version, err := fetch()
+	if err != nil {
+		log.Warn("instance version", "instance", name, "err", err)
+		return "unknown"
+	}
+	return version
 }
 
 func newLogger(level string) *slog.Logger {

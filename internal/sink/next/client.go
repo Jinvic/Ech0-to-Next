@@ -109,6 +109,32 @@ type sessionEnvelope struct {
 	} `json:"session"`
 }
 
+func (c *Client) Version(ctx context.Context) (string, error) {
+	resp, err := c.http.Do(ctx, http.MethodGet, "/api/v1/instance", nil, "")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	body, err := httputil.ReadLimited(resp.Body, 1<<20)
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode >= 300 {
+		return "", httputil.StatusFromResponse(resp, body)
+	}
+	var inst struct {
+		ReleaseVersion string `json:"releaseVersion"`
+	}
+	if err := json.Unmarshal(body, &inst); err != nil {
+		return "", fmt.Errorf("decode next instance: %w", err)
+	}
+	version := strings.TrimSpace(inst.ReleaseVersion)
+	if version == "" {
+		return "", fmt.Errorf("next instance missing releaseVersion")
+	}
+	return version, nil
+}
+
 func (c *Client) Session(ctx context.Context) (*SessionInfo, error) {
 	resp, err := c.http.Do(ctx, http.MethodGet, "/api/v1/auth/session", nil, "")
 	if err != nil {

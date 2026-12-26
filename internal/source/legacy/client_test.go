@@ -102,6 +102,26 @@ func TestLegacyInspectToken(t *testing.T) {
 	}
 }
 
+func TestLegacyVersion(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/hello", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code": 1,
+			"data": map[string]any{"version": "6.0.1"},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	got, err := New(srv.URL, "").Version(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "6.0.1" {
+		t.Fatalf("version = %q", got)
+	}
+}
+
 func TestLegacyProbeAuth(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/files", func(w http.ResponseWriter, r *http.Request) {
