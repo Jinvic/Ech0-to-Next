@@ -48,7 +48,7 @@ func TestCapsuleIDDeterministic(t *testing.T) {
 		t.Fatalf("capsule id not stable: %s vs %s", a, b)
 	}
 	if CapsuleEchoID("other") == a {
-		t.Fatal("different source ids should not collide")
+		t.Fatal("different echo ids should not collide")
 	}
 	if CapsuleFileID("0190f3f4-0000-7000-8000-000000000001") == a {
 		t.Fatal("echo and file capsule ids should differ")

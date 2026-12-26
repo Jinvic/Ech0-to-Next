@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"sort"
 	"strings"
 )
@@ -90,11 +89,4 @@ func normalizeLayout(layout string) string {
 		return "waterfall"
 	}
 	return layout
-}
-
-func (e Echo) Validate() error {
-	if strings.TrimSpace(e.ID) == "" {
-		return fmt.Errorf("echo id is required")
-	}
-	return nil
 }

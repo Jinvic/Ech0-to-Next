@@ -2,7 +2,6 @@ package model
 
 import (
 	"crypto/sha1"
-	"fmt"
 
 	"uuid"
 )
@@ -36,12 +35,4 @@ func uuidV5(namespace uuid.UUID, name string) uuid.UUID {
 	out[6] = (out[6] & 0x0f) | 0x50
 	out[8] = (out[8] & 0x3f) | 0x80
 	return out
-}
-
-func ParseUUID(raw string) (string, error) {
-	id, err := uuid.Parse(raw)
-	if err != nil {
-		return "", fmt.Errorf("parse uuid: %w", err)
-	}
-	return id.String(), nil
 }
