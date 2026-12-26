@@ -43,7 +43,6 @@ type EchoMap struct {
 type FileMap struct {
 	LegacyFileID string
 	NextFileID   string
-	Checksum     string
 }
 
 type Job struct {
@@ -79,9 +78,6 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) migrate() error {
-	if err := s.rejectLegacySchema(); err != nil {
-		return err
-	}
 	_, err := s.db.Exec(`
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
@@ -97,8 +93,7 @@ CREATE TABLE IF NOT EXISTS echo_map (
 );
 CREATE TABLE IF NOT EXISTS file_map (
   legacy_file_id TEXT PRIMARY KEY,
-  next_file_id TEXT NOT NULL UNIQUE,
-  checksum TEXT NOT NULL
+  next_file_id TEXT NOT NULL UNIQUE
 );
 CREATE TABLE IF NOT EXISTS jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -118,35 +113,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_pending_echo
 		return fmt.Errorf("migrate: %w", err)
 	}
 	return nil
-}
-
-func (s *Store) rejectLegacySchema() error {
-	var name string
-	err := s.db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'echo_map'`).Scan(&name)
-	if err == sql.ErrNoRows {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("inspect schema: %w", err)
-	}
-	rows, err := s.db.Query(`PRAGMA table_info(echo_map)`)
-	if err != nil {
-		return fmt.Errorf("inspect echo_map: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var cid int
-		var col, ctype string
-		var notnull, pk int
-		var dflt sql.NullString
-		if err := rows.Scan(&cid, &col, &ctype, &notnull, &dflt, &pk); err != nil {
-			return err
-		}
-		if col == "source_echo_id" || col == "target_echo_id" {
-			return fmt.Errorf("sync.db uses the 0.1 schema; rebuild the database before starting this version")
-		}
-	}
-	return rows.Err()
 }
 
 func (s *Store) GetMeta(ctx context.Context, key string) (string, error) {
@@ -275,34 +241,15 @@ func (s *Store) DeleteEchoMapByNext(ctx context.Context, nextID string) error {
 	return nil
 }
 
-func (s *Store) ListEchoMaps(ctx context.Context) ([]EchoMap, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT legacy_echo_id, next_echo_id, next_version, content_hash, legacy_created_at, next_created_at
-FROM echo_map`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []EchoMap
-	for rows.Next() {
-		var m EchoMap
-		if err := rows.Scan(&m.LegacyEchoID, &m.NextEchoID, &m.NextVersion, &m.ContentHash, &m.LegacyCreatedAt, &m.NextCreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
 func (s *Store) GetFileMapByLegacy(ctx context.Context, legacyID string) (*FileMap, error) {
 	return s.scanFileMap(ctx, `
-SELECT legacy_file_id, next_file_id, checksum FROM file_map WHERE legacy_file_id = ?`, strings.TrimSpace(legacyID))
+SELECT legacy_file_id, next_file_id FROM file_map WHERE legacy_file_id = ?`, strings.TrimSpace(legacyID))
 }
 
 func (s *Store) GetFileMapByNext(ctx context.Context, nextID string) (*FileMap, error) {
 	for _, alias := range model.NextFileIDAliases(nextID) {
 		got, err := s.scanFileMap(ctx, `
-SELECT legacy_file_id, next_file_id, checksum FROM file_map WHERE next_file_id = ?`, alias)
+SELECT legacy_file_id, next_file_id FROM file_map WHERE next_file_id = ?`, alias)
 		if err != nil || got != nil {
 			return got, err
 		}
@@ -313,7 +260,7 @@ SELECT legacy_file_id, next_file_id, checksum FROM file_map WHERE next_file_id =
 func (s *Store) scanFileMap(ctx context.Context, query, arg string) (*FileMap, error) {
 	row := s.db.QueryRowContext(ctx, query, arg)
 	var m FileMap
-	if err := row.Scan(&m.LegacyFileID, &m.NextFileID, &m.Checksum); err != nil {
+	if err := row.Scan(&m.LegacyFileID, &m.NextFileID); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
@@ -334,8 +281,8 @@ func (s *Store) PutFileMap(ctx context.Context, m FileMap) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
-INSERT INTO file_map(legacy_file_id, next_file_id, checksum)
-VALUES(?, ?, ?)`, m.LegacyFileID, m.NextFileID, m.Checksum); err != nil {
+INSERT INTO file_map(legacy_file_id, next_file_id)
+VALUES(?, ?)`, m.LegacyFileID, m.NextFileID); err != nil {
 		return err
 	}
 	return tx.Commit()

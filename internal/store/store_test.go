@@ -2,12 +2,8 @@ package store
 
 import (
 	"context"
-	"database/sql"
-	"path/filepath"
 	"testing"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 func TestEchoMapAndQueue(t *testing.T) {
@@ -194,21 +190,5 @@ func TestRequeueFailedSkipsWhenPendingExists(t *testing.T) {
 	}
 	if extra != nil {
 		t.Fatalf("expected one pending job, got %+v", extra)
-	}
-}
-
-func TestOpenRejectsLegacySchema(t *testing.T) {
-	dir := t.TempDir()
-	db, err := sql.Open("sqlite", filepath.Join(dir, "sync.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE echo_map (source_echo_id TEXT PRIMARY KEY, target_echo_id TEXT NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
-
-	if _, err := Open(dir); err == nil {
-		t.Fatal("expected 0.1 schema to be rejected")
 	}
 }
