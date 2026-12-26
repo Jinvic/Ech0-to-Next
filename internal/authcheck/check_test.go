@@ -25,7 +25,7 @@ func TestVerifyAcceptsRequiredScopes(t *testing.T) {
 	nextSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"session": map[string]any{
-				"scopes":   NextScopes,
+				"scopes":   NextWriteScopes,
 				"audience": "api",
 				"user":     map[string]string{"username": "neo"},
 			},
@@ -36,7 +36,7 @@ func TestVerifyAcceptsRequiredScopes(t *testing.T) {
 	token := testJWT(t, map[string]any{
 		"username": "old",
 		"typ":      "access",
-		"scope":    LegacyScopes,
+		"scope":    LegacyReadScopes,
 		"exp":      time.Now().Add(time.Hour).Unix(),
 	})
 	got, err := Verify(context.Background(), config.DirectionLegacyToNext, legacy.New(legacySrv.URL, token), next.New(nextSrv.URL, "next"))
@@ -56,7 +56,7 @@ func TestVerifyRejectsMissingLegacyScope(t *testing.T) {
 	nextSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"session": map[string]any{
-				"scopes": NextScopes,
+				"scopes": NextWriteScopes,
 				"user":   map[string]string{"username": "neo"},
 			},
 		})
@@ -90,7 +90,7 @@ func TestVerifyRejectsMissingNextScope(t *testing.T) {
 
 	token := testJWT(t, map[string]any{
 		"typ":   "access",
-		"scope": LegacyScopes,
+		"scope": LegacyReadScopes,
 		"exp":   time.Now().Add(time.Hour).Unix(),
 	})
 	if _, err := Verify(context.Background(), config.DirectionLegacyToNext, legacy.New(legacySrv.URL, token), next.New(nextSrv.URL, "next")); err == nil {

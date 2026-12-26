@@ -15,10 +15,6 @@ var (
 	LegacyWriteScopes = []string{"echo:read", "echo:private", "echo:write", "echo:delete", "file:read", "file:write"}
 	NextWriteScopes   = []string{"echo:read", "echo:write", "file:read", "file:write"}
 	NextReadScopes    = []string{"echo:read", "file:read"}
-
-	// Kept for existing tests that still refer to the forward scope sets.
-	LegacyScopes = LegacyReadScopes
-	NextScopes   = NextWriteScopes
 )
 
 type Result struct {
