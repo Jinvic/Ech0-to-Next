@@ -29,13 +29,13 @@ type Echo struct {
 }
 
 type Attachment struct {
-	SourceFileID string
-	Name         string
-	ContentType  string
-	Size         int64
-	SortOrder    int
-	URL          string
-	StorageType  string
+	FileID      string
+	Name        string
+	ContentType string
+	Size        int64
+	SortOrder   int
+	URL         string
+	StorageType string
 }
 
 type Extension struct {
@@ -53,23 +53,23 @@ func (e Echo) Visibility() string {
 
 func (e Echo) Hash() string {
 	type hashAttachment struct {
-		SourceFileID string `json:"source_file_id"`
-		Name         string `json:"name"`
-		SortOrder    int    `json:"sort_order"`
+		FileID    string `json:"file_id"`
+		Name      string `json:"name"`
+		SortOrder int    `json:"sort_order"`
 	}
 	tags := append([]string(nil), e.Tags...)
 	sort.Strings(tags)
 	atts := make([]hashAttachment, 0, len(e.Attachments))
 	for _, a := range e.Attachments {
 		atts = append(atts, hashAttachment{
-			SourceFileID: a.SourceFileID,
-			Name:         a.Name,
-			SortOrder:    a.SortOrder,
+			FileID:    a.FileID,
+			Name:      a.Name,
+			SortOrder: a.SortOrder,
 		})
 	}
 	sort.Slice(atts, func(i, j int) bool {
 		if atts[i].SortOrder == atts[j].SortOrder {
-			return atts[i].SourceFileID < atts[j].SourceFileID
+			return atts[i].FileID < atts[j].FileID
 		}
 		return atts[i].SortOrder < atts[j].SortOrder
 	})

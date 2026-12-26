@@ -9,8 +9,8 @@ func TestHashStableAndSensitive(t *testing.T) {
 		Layout:  "",
 		Tags:    []string{"b", "a"},
 		Attachments: []Attachment{
-			{SourceFileID: "f2", Name: "b.png", SortOrder: 1},
-			{SourceFileID: "f1", Name: "a.png", SortOrder: 0},
+			{FileID: "f2", Name: "b.png", SortOrder: 1},
+			{FileID: "f1", Name: "a.png", SortOrder: 0},
 		},
 	}
 	b := a

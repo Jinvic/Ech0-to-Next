@@ -28,9 +28,9 @@ func (f *fakeSource) GetEcho(_ context.Context, id string) (*model.Echo, error) 
 }
 
 func (f *fakeSource) DownloadFile(_ context.Context, att model.Attachment) (string, string, []byte, error) {
-	data, ok := f.files[att.SourceFileID]
+	data, ok := f.files[att.FileID]
 	if !ok {
-		return "", "", nil, fmt.Errorf("missing file %s", att.SourceFileID)
+		return "", "", nil, fmt.Errorf("missing file %s", att.FileID)
 	}
 	return att.Name, att.ContentType, data, nil
 }
@@ -362,7 +362,7 @@ func TestUploadsAttachments(t *testing.T) {
 				Content:   "pic",
 				CreatedAt: 200,
 				Attachments: []model.Attachment{
-					{SourceFileID: "file-a", Name: "a.png", ContentType: "image/png", SortOrder: 0},
+					{FileID: "file-a", Name: "a.png", ContentType: "image/png", SortOrder: 0},
 				},
 			},
 		},
@@ -499,7 +499,7 @@ func TestReverseReuploadsMismatchedLegacyFile(t *testing.T) {
 				Content:   "pic",
 				CreatedAt: 200,
 				Attachments: []model.Attachment{
-					{SourceFileID: "file_next", Name: "a.jpg", ContentType: "image/jpeg", SortOrder: 0},
+					{FileID: "file_next", Name: "a.jpg", ContentType: "image/jpeg", SortOrder: 0},
 				},
 			},
 		},

@@ -31,10 +31,10 @@ func (s *Source) GetEcho(ctx context.Context, id string) (*model.Echo, error) {
 }
 
 func (s *Source) DownloadFile(ctx context.Context, att model.Attachment) (string, string, []byte, error) {
-	if att.SourceFileID == "" {
-		return "", "", nil, fmt.Errorf("missing source file id")
+	if att.FileID == "" {
+		return "", "", nil, fmt.Errorf("missing file id")
 	}
-	resp, err := s.http.Do(ctx, http.MethodGet, "/api/file/"+att.SourceFileID+"/stream", nil, "")
+	resp, err := s.http.Do(ctx, http.MethodGet, "/api/file/"+att.FileID+"/stream", nil, "")
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -56,7 +56,7 @@ func (s *Source) DownloadFile(ctx context.Context, att model.Attachment) (string
 	}
 	name := att.Name
 	if name == "" {
-		name = att.SourceFileID
+		name = att.FileID
 	}
 	ct := att.ContentType
 	if ct == "" {
@@ -85,7 +85,7 @@ func (s *Source) downloadURL(ctx context.Context, rawURL string, att model.Attac
 	}
 	name := att.Name
 	if name == "" {
-		name = att.SourceFileID
+		name = att.FileID
 	}
 	ct := att.ContentType
 	if ct == "" {
@@ -113,18 +113,18 @@ func mapEcho(in legacyEcho) model.Echo {
 			fileID = ef.FileID
 		}
 		out.Attachments = append(out.Attachments, model.Attachment{
-			SourceFileID: fileID,
-			Name:         ef.File.Name,
-			ContentType:  ef.File.ContentType,
-			Size:         ef.File.Size,
-			SortOrder:    ef.SortOrder,
-			URL:          ef.File.URL,
-			StorageType:  ef.File.StorageType,
+			FileID:      fileID,
+			Name:        ef.File.Name,
+			ContentType: ef.File.ContentType,
+			Size:        ef.File.Size,
+			SortOrder:   ef.SortOrder,
+			URL:         ef.File.URL,
+			StorageType: ef.File.StorageType,
 		})
 	}
 	sort.SliceStable(out.Attachments, func(i, j int) bool {
 		if out.Attachments[i].SortOrder == out.Attachments[j].SortOrder {
-			return out.Attachments[i].SourceFileID < out.Attachments[j].SourceFileID
+			return out.Attachments[i].FileID < out.Attachments[j].FileID
 		}
 		return out.Attachments[i].SortOrder < out.Attachments[j].SortOrder
 	})

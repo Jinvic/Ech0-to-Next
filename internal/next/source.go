@@ -38,12 +38,12 @@ func (s *Source) GetEcho(ctx context.Context, id string) (*model.Echo, error) {
 }
 
 func (s *Source) DownloadFile(ctx context.Context, att model.Attachment) (string, string, []byte, error) {
-	if att.SourceFileID == "" {
-		return "", "", nil, fmt.Errorf("missing source file id")
+	if att.FileID == "" {
+		return "", "", nil, fmt.Errorf("missing file id")
 	}
 	name, contentType := att.Name, att.ContentType
 	if name == "" || contentType == "" {
-		if meta, err := s.getFile(ctx, att.SourceFileID); err == nil {
+		if meta, err := s.getFile(ctx, att.FileID); err == nil {
 			if name == "" {
 				name = meta.Label
 			}
@@ -52,7 +52,7 @@ func (s *Source) DownloadFile(ctx context.Context, att model.Attachment) (string
 			}
 		}
 	}
-	resp, err := s.http.Do(ctx, http.MethodGet, "/files/"+att.SourceFileID+"/content", nil, "")
+	resp, err := s.http.Do(ctx, http.MethodGet, "/files/"+att.FileID+"/content", nil, "")
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -62,7 +62,7 @@ func (s *Source) DownloadFile(ctx context.Context, att model.Attachment) (string
 		if loc == "" {
 			return "", "", nil, fmt.Errorf("file redirect missing location")
 		}
-		return s.downloadURL(ctx, loc, name, contentType, att.SourceFileID)
+		return s.downloadURL(ctx, loc, name, contentType, att.FileID)
 	}
 	if resp.StatusCode >= 300 {
 		body, _ := httputil.ReadLimited(resp.Body, 1<<20)
@@ -73,7 +73,7 @@ func (s *Source) DownloadFile(ctx context.Context, att model.Attachment) (string
 		return "", "", nil, err
 	}
 	if name == "" {
-		name = att.SourceFileID
+		name = att.FileID
 	}
 	if contentType == "" {
 		contentType = resp.Header.Get("Content-Type")
@@ -123,17 +123,17 @@ func mapEcho(in echoDTO) model.Echo {
 	}
 	for _, item := range in.Attachments {
 		out.Attachments = append(out.Attachments, model.Attachment{
-			SourceFileID: item.File.ID,
-			Name:         item.File.Label,
-			ContentType:  item.File.MimeType,
-			Size:         item.File.Size.Int64(),
-			SortOrder:    item.Position,
-			URL:          item.File.URL,
+			FileID:      item.File.ID,
+			Name:        item.File.Label,
+			ContentType: item.File.MimeType,
+			Size:        item.File.Size.Int64(),
+			SortOrder:   item.Position,
+			URL:         item.File.URL,
 		})
 	}
 	sort.SliceStable(out.Attachments, func(i, j int) bool {
 		if out.Attachments[i].SortOrder == out.Attachments[j].SortOrder {
-			return out.Attachments[i].SourceFileID < out.Attachments[j].SourceFileID
+			return out.Attachments[i].FileID < out.Attachments[j].FileID
 		}
 		return out.Attachments[i].SortOrder < out.Attachments[j].SortOrder
 	})

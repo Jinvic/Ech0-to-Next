@@ -59,13 +59,13 @@ func TestLegacyGetAndDownload(t *testing.T) {
 	if !echo.Private || echo.Extension == nil || echo.Extension.Type != "music" {
 		t.Fatalf("echo = %+v", echo)
 	}
-	if len(echo.Attachments) != 2 || echo.Attachments[0].SourceFileID != "file-a" || echo.Attachments[1].SourceFileID != "file-b" {
+	if len(echo.Attachments) != 2 || echo.Attachments[0].FileID != "file-a" || echo.Attachments[1].FileID != "file-b" {
 		t.Fatalf("attachments = %+v", echo.Attachments)
 	}
 	if _, err := c.GetEcho(context.Background(), "missing"); err != source.ErrNotFound {
 		t.Fatalf("missing err = %v", err)
 	}
-	name, ct, data, err := c.DownloadFile(context.Background(), model.Attachment{SourceFileID: "file-a", Name: "a.png"})
+	name, ct, data, err := c.DownloadFile(context.Background(), model.Attachment{FileID: "file-a", Name: "a.png"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -59,7 +59,7 @@ func TestNextGetAndDownload(t *testing.T) {
 	if echo.CreatedAt != 1767323045 {
 		t.Fatalf("created_at = %d", echo.CreatedAt)
 	}
-	if len(echo.Attachments) != 2 || echo.Attachments[0].SourceFileID != "file_a" {
+	if len(echo.Attachments) != 2 || echo.Attachments[0].FileID != "file_a" {
 		t.Fatalf("attachments = %+v", echo.Attachments)
 	}
 	if echo.Attachments[0].Size != 1024 || echo.Attachments[1].Size != 2048 {
@@ -71,14 +71,14 @@ func TestNextGetAndDownload(t *testing.T) {
 	if _, err := c.GetEcho(context.Background(), "missing"); err != source.ErrNotFound {
 		t.Fatalf("missing err = %v", err)
 	}
-	name, ct, data, err := c.DownloadFile(context.Background(), model.Attachment{SourceFileID: "file_a", Name: "a.png", ContentType: "image/png"})
+	name, ct, data, err := c.DownloadFile(context.Background(), model.Attachment{FileID: "file_a", Name: "a.png", ContentType: "image/png"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if name != "a.png" || ct != "image/png" || string(data) != "png-bytes" {
 		t.Fatalf("download %s %s %s", name, ct, data)
 	}
-	name, ct, data, err = c.DownloadFile(context.Background(), model.Attachment{SourceFileID: "file_a"})
+	name, ct, data, err = c.DownloadFile(context.Background(), model.Attachment{FileID: "file_a"})
 	if err != nil {
 		t.Fatal(err)
 	}
